@@ -3,6 +3,8 @@ name: CI
 on: [push, pull_request]
 
 jobs:
+  # x86: 
+  # the NEON code is not compiled here (so this job tests the scalar path)
   build:
     runs-on: ubuntu-latest
     steps:
@@ -27,5 +29,52 @@ jobs:
 
       - name: Validate Gradients against PyTorch
         run: |
+          lscpu | grep "Model name"
           make validate
           cat benchmarks/validationReport.txt
+
+      - name: Sanitizers (ASan + UBSan)
+        run: |
+          gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer \
+              -Iinclude -Itraining -Itests src/*.c training/*.c tests/*.c -o guerrilla-sanitized -lm
+          ./guerrilla-sanitized > /dev/null
+
+  # Apple Silicon: the NEON code runs here
+  neon:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Compile and Run C Test Suite
+        run: |
+          cc --version
+          make
+          ./guerrilla
+
+      - name: Validate Gradients against PyTorch (NEON and scalar)
+        run: |
+          make validate
+          cat benchmarks/validationReport.txt
+          make validate-scalar
+
+      - name: Validate 200 Adam Steps against PyTorch
+        run: |
+          make validate-drift
+          cat benchmarks/adam_drift_report.txt
+
+      - name: Sanitizers (ASan + UBSan)
+        run: |
+          cc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer \
+              -Iinclude -Itraining -Itests src/*.c training/*.c tests/*.c -o guerrilla-sanitized -lm
+          ./guerrilla-sanitized > /dev/null

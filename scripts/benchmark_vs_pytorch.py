@@ -155,7 +155,7 @@ static void fillTransformerPattern (Transformer *transformer, ModelConfig *model
     fillPattern(transformer->classB, 102);
 }}
 
-int main() {{
+int main(void) {{
     ModelConfig modelConfig = {{
         .seqLen = {seq_len},
         .dModel = {d_model},

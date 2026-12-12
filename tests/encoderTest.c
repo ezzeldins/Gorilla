@@ -7,7 +7,7 @@
 
 extern ModelConfig modelConfig;
 
-void encoderTest() {
+void encoderTest(void) {
     Tensor *input = tensorCreate(3, modelConfig.dModel);
     randomDataFill(input);
 

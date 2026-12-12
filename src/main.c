@@ -3,7 +3,7 @@
 #include "motherMatrix.h"
 #include "../tests/tests.h"
 
-int main() {
+int main(void) {
     if (!motherMatrixCreate((size_t)64 << 20)) return 1; // 64 MB, the tests need much less
 
     tensorTest();

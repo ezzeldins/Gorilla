@@ -1,7 +1,7 @@
 #include "tensor.h"
 #include "tests.h"
 
-void tensorTest() {
+void tensorTest(void) {
     float weights1[] = {
         1,2,3,
         1,2,3,

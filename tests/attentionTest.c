@@ -8,7 +8,7 @@
 
 extern ModelConfig modelConfig;
 
-void attentionTest() {
+void attentionTest(void) {
     Tensor *Q = tensorCreate(3, D_MODEL),  *K = tensorCreate(3, D_MODEL), *V = tensorCreate(3, D_MODEL);
     randomDataFill(Q), randomDataFill(K), randomDataFill(V);
 
