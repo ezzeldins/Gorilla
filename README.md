@@ -12,15 +12,21 @@ If you are reading this because you want to build something similar, the practic
 
 ```
 Guerrilla/
+├── .github/workflows/
+│   └── ci.yml
 ├── include/
 │   ├── attention.h
 │   ├── encoder.h
-│   └── tensor.h
+│   ├── motherMatrix.h
+│   ├── tensor.h
+│   └── threadPool.h
 ├── src/
 │   ├── attention.c
 │   ├── encoder.c
 │   ├── main.c
-│   └── tensor.c
+│   ├── motherMatrix.c
+│   ├── tensor.c
+│   └── threadPool.c
 ├── training/
 │   ├── attentionGrad.c / attentionGrad.h
 │   ├── encoderGrad.c / encoderGrad.h
@@ -108,7 +114,7 @@ Guerrilla performs exact analytical backpropagation without dynamic graph buildi
            ▼
   [ encoderStackBackward ] ────────► Loops backward: Layer N-1 down to Layer 0
            │
-           ├── Recomputes layer forward activations internally
+           ├── Re-runs the layer forward once, caching Q, K, V, attention probabilities and FFN activations
            ├── layerNormBackward (computes analytical dLN wrt mean & variance)
            ├── leakyReluBackward & addBiasBackward (updates W2, B2, W1, B1 grads)
            ├── layerNormBackward (Sub-layer 1)
@@ -127,11 +133,40 @@ The training loop (`trainSgd` / `trainAdam`) operates in 4 steps per iteration:
 3. **Backpropagation:** Executes backward functions to populate `.grad` across all parameter matrices.
 4. **Parameter Update:** Updates parameter buffers (`.data`) using **SGD** or **Adam** (with first/second moment tracking $m_t, v_t$ and bias correction).
 
+### 4. Memory: motherMatrix
+
+All tensors, caches and model structs come from one arena (`src/motherMatrix.c`) allocated with a single `malloc` at startup. Blocks are 64-byte aligned (one cache line, NEON friendly), kept on a free list, and merged with their neighbours when returned. `motherMatrixReport()` prints live and peak usage so leaks show up in the test run.
+
+### 5. Performance
+
+- **ARM NEON kernels:** matmul uses 4x4 register blocking with `vfmaq` (four 128-bit accumulators per row block); softmax uses a vectorized polynomial `exp`. Every NEON path has a scalar fallback, selected at compile time (automatic on x86, or `-DFORCE_SCALAR`; `make validate-scalar` and `make bench-all` use it).
+- **Thread pool:** `src/threadPool.c` creates its pthreads once and splits each job into equal parts, with the main thread doing part 0. Matmul tiles, both matmul backward passes, softmax (forward and backward) and attention heads (forward and backward) run in parallel. Small jobs stay on one thread, and nested jobs run on the caller, so there is no oversubscription. On macOS the pool defaults to the performance-core count (`hw.perflevel0.physicalcpu`) and asks for `QOS_CLASS_USER_INTERACTIVE`; override with `GORILLA_THREADS=N`.
+- **Forward caching:** the backward pass reuses cached activations instead of recomputing them inside each sub-step.
+
+Training step at `d_model=64`, `seq_len=1024`, `layers=6`, `heads=8` (Apple Silicon, from `benchmarks/speedReport.txt`):
+
+| Version | Time / step | vs first measurement |
+|---|---|---|
+| First real-scale build (tiled scalar matmul) | 1403 ms | 1.0x |
+| Scalar, current | 789 ms | 1.8x |
+| NEON, 1 thread | 251 ms | 5.6x |
+| NEON, 4 threads | 91 ms | 15.3x |
+| PyTorch CPU, 4 threads (reference) | 69 ms | - |
+
+At 4 threads Guerrilla is within 1.33x of PyTorch CPU on the same training step.
+
+### 6. Validation & CI
+
+- **Gate A** (`make validate`): one SGD step on three shapes (tiny, NEON-aligned, odd sizes) against PyTorch on identical weights. Tolerance 2e-8; worst parameter drift 1.54e-8.
+- **Gate B** (`make validate-drift`): 200 Adam steps at full scale. Tolerance 1e-4; worst loss drift 2.27e-5.
+- **CI** (GitHub Actions): Ubuntu x86 (scalar path) and macOS Apple Silicon (NEON path), both with `GORILLA_THREADS=4`, running the C tests, both gates, and an ASan + UBSan build.
+
 ## Build & Run
 
 ```bash
 make
-./guerrilla
+./guerrilla                     # test suite, threads = performance cores
+GORILLA_THREADS=1 ./guerrilla   # force single thread
 
 make clean
 ```
@@ -176,7 +211,11 @@ Welcome. If you want to learn and build a transformer in pure C, this is the rig
 **Optimization:**
 - [x] Cache-friendly matmul via loop reordering
 - [x] SIMD with ARM NEON intrinsics
-- [x] Benchmark against PyTorch CPU inference
+- [x] Benchmark against PyTorch CPU training step
+- [x] Single-allocation memory arena (motherMatrix)
+- [x] Cache forward activations for the backward pass
+- [x] Persistent thread pool (matmul, softmax, attention heads)
+- [x] CI on x86 (scalar) and Apple Silicon (NEON) with sanitizers
 
 **Data pipeline:**
 - [ ] Syscall collection via dtrace on macOS
