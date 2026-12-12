@@ -7,8 +7,9 @@
 #include "threadPool.h"
 
 /*
-    a few threads made once. each job is split in equal parts, one part per thread.
-    the caller thread does part 0, so 4 threads = caller + 3 workers.
+    we make the threads one time.
+    a job is cut in equal parts, one part for each thread.
+    the main thread does part 0 too, so 4 threads = main + 3 more.
 */
 
 #define MAX_THREADS 16
@@ -17,8 +18,8 @@ static pthread_t threads[MAX_THREADS];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER, done = PTHREAD_COND_INITIALIZER;
 
-static int count = 0, ready = 0, stopping = 0, pending = 0;
-static unsigned long generation = 0;
+static int count = 0, ready = 0, stopping = 0, pending = 0, busy = 0;
+static unsigned long generation = 0, firstGeneration = 0;
 
 static ThreadJob currentJob;
 static void *currentContext;
@@ -31,7 +32,7 @@ static void runPart (int part) {
 
 static void *worker (void *argument) {
     int part = (int)(long)argument;
-    unsigned long seen = 0;
+    unsigned long seen = firstGeneration; // old jobs are not ours
 #ifdef __APPLE__
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0); // ask macOS for the fast cores
 #endif
@@ -70,6 +71,7 @@ int threadPoolCreate (int workers) {
 
     count = 1;
     stopping = 0;
+    firstGeneration = generation;
     for (int i = 1; i < workers; i++) {
         if (pthread_create(&threads[i], NULL, worker, (void *)(long)i) != 0) break;
         count++;
@@ -90,14 +92,14 @@ void threadPoolFree (void) {
     ready = 0;
 }
 
-int threadPoolWorkers (void) {
-    if (!ready) threadPoolCreate(0);
-    return count;
-}
-
 void threadPoolRun (ThreadJob job, void *context, int total) {
     if (!ready) threadPoolCreate(0);
-    if (count == 1 || total < 2) {
+    pthread_mutex_lock(&lock);
+    int inside = busy; // a job inside a job: this thread does all of it
+    if (!inside && count > 1 && total > 1) busy = 1;
+    pthread_mutex_unlock(&lock);
+
+    if (inside || count == 1 || total < 2) {
         if (total > 0) job(context, 0, total);
         return;
     }
@@ -115,5 +117,6 @@ void threadPoolRun (ThreadJob job, void *context, int total) {
 
     pthread_mutex_lock(&lock);
     while (pending > 0) pthread_cond_wait(&done, &lock);
+    busy = 0;
     pthread_mutex_unlock(&lock);
 }

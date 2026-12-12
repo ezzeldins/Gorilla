@@ -7,7 +7,6 @@
 #include "threadPool.h"
 
 #define TILE 32
-#define SMALL_WORK 65536 // below this, one thread is faster
 
 void leakyReluBackward (Tensor *A, Tensor *dC, float alpha) {
     if (A->rows != dC->rows || A->cols != dC->cols) {
@@ -333,13 +332,16 @@ void multiplyBackwardAData (Tensor *A, Tensor *B, Tensor *dC, Tensor *dA) {
     matmulBackwardATile(A, B, dC, dA->data);
 }
 
-static void backwardBRows (void *context, int start, int end) { // start, end = tiles of 32 rows of dB
+static void backwardBTiles (void *context, int start, int end) { // start, end = 32x32 tiles of dB
     MatmulJob *job = context;
     Tensor *A = job->A, *B = job->B, *dC = job->dC;
+    int colTiles = (B->cols + TILE - 1) / TILE;
 
     for (int ii = 0; ii < A->rows; ii += TILE) {
-        for (int kk = start * TILE; kk < A->cols && kk < end * TILE; kk += TILE) {
+        for (int kk = 0; kk < A->cols; kk += TILE) {
             for (int jj = 0; jj < B->cols; jj += TILE) {
+                int tile = (kk / TILE) * colTiles + jj / TILE;
+                if (tile < start || tile >= end) continue; // not my tile
 
                 int iEnd = (ii + TILE < A->rows) ? ii + TILE : A->rows;
                 int kEnd = (kk + TILE < A->cols) ? kk + TILE : A->cols;
@@ -411,9 +413,9 @@ void multiplyBackwardB (Tensor *A, Tensor *B, Tensor *dC) {
     if (!B->grad) tensorRequiresGrad(B);
 
     MatmulJob job = { A, B, dC, B->grad };
-    int tiles = (A->cols + TILE - 1) / TILE;
-    if ((long)A->rows * A->cols * dC->cols < SMALL_WORK) backwardBRows(&job, 0, tiles);
-    else threadPoolRun(backwardBRows, &job, tiles);
+    int tiles = ((A->cols + TILE - 1) / TILE) * ((B->cols + TILE - 1) / TILE);
+    if ((long)A->rows * A->cols * dC->cols < SMALL_WORK) backwardBTiles(&job, 0, tiles);
+    else threadPoolRun(backwardBTiles, &job, tiles);
 }
 
 void addBiasBackward (Tensor *bias, Tensor *upstream) {

@@ -76,7 +76,6 @@ Tensor *addBias (Tensor *matrix, Tensor *bias) {
 typedef struct { Tensor *matrix1, *matrix2, *matrixDot; } MultiplyJob;
 
 #define TILE 32
-#define SMALL_WORK 65536 // below this, one thread is faster
 
 static void multiplyRows (void *context, int start, int end) { // start, end = tiles of 32 rows
 	MultiplyJob *job = context;
@@ -157,7 +156,7 @@ Tensor *multiply (Tensor *matrix1, Tensor *matrix2) {
 
 	MultiplyJob job = { matrix1, matrix2, matrixDot };
 	int tiles = (matrix1->rows + TILE - 1) / TILE;
-	if ((long)matrix1->rows * matrix1->cols * matrix2->cols < SMALL_WORK) multiplyRows(&job, 0, tiles); // small, threads cost more
+	if ((long)matrix1->rows * matrix1->cols * matrix2->cols < SMALL_WORK) multiplyRows(&job, 0, tiles);
 	else threadPoolRun(multiplyRows, &job, tiles);
 
 	return matrixDot;
