@@ -6,15 +6,12 @@
 
 static float trainForwardBackward (Transformer *transformer, Tensor *input, int trueClass, ModelConfig *modelConfig) {
     Tensor **layerInputs = motherMatrixBorrow(sizeof(Tensor*) * (modelConfig->layers + 1));
-    EncoderLayerCache *caches = motherMatrixBorrow(sizeof(EncoderLayerCache) * modelConfig->layers);
-    if (!layerInputs || !caches) {
-        motherMatrixReturn(layerInputs), motherMatrixReturn(caches);
-        return 0.0f;
-    }
+    if (!layerInputs) return 0.0f;
 
+    // low memory: the forward pass keeps only the layer inputs, backward computes each layer again
     layerInputs[0] = input;
     for (int i = 0; i < modelConfig->layers; i++)
-        layerInputs[i + 1] = encoderLayerForwardCache(layerInputs[i], &transformer->layers[i], modelConfig, &caches[i]);
+        layerInputs[i + 1] = encoderLayerForward(layerInputs[i], &transformer->layers[i], modelConfig);
 
     Tensor *pooled = meanPool(layerInputs[modelConfig->layers]);
     Tensor *probs = classificationHead(pooled, transformer->classW, transformer->classB);
@@ -29,14 +26,14 @@ static float trainForwardBackward (Transformer *transformer, Tensor *input, int 
         dPooled->data[i] = pooled->grad ? pooled->grad[i] : 0.0f;
 
     Tensor *dEncoderOutput = meanPoolBackward(layerInputs[modelConfig->layers], dPooled);
-    Tensor *dInput = encoderStackBackwardCache(layerInputs, caches, transformer, modelConfig->layers, dEncoderOutput, modelConfig);
+    Tensor *dInput = encoderStackBackward(layerInputs, transformer, modelConfig->layers, dEncoderOutput, modelConfig);
 
     tensorFree(dInput), tensorFree(dEncoderOutput), tensorFree(dPooled), tensorFree(dLogits);
     tensorFree(pooled), tensorFree(probs);
 
     for (int i = 1; i <= modelConfig->layers; i++)
         tensorFree(layerInputs[i]);
-    motherMatrixReturn(layerInputs), motherMatrixReturn(caches);
+    motherMatrixReturn(layerInputs);
 
     return loss;
 }
