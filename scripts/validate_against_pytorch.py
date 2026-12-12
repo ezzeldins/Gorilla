@@ -245,6 +245,7 @@ int main (int argc, char **argv) {
             "src/motherMatrix.c",
             "src/attention.c",
             "src/encoder.c",
+            "src/threadPool.c",
             "training/attentionGrad.c",
             "training/encoderGrad.c",
             "training/lossFunctions.c",

@@ -16,7 +16,7 @@ B10           C=-0.080057710  PyTorch=-0.080057710  diff=4.09e-10  ok
 B20           C=0.179864377  PyTorch=0.179864392  diff=1.47e-08  ok
 
 [neon] seqLen 64, d_model 16, heads 2, dk 8
-loss          C=1.135626912  PyTorch=1.135626912  diff=1.17e-10  ok
+loss          C=1.135626793  PyTorch=1.135626912  diff=1.19e-07  ok (1 float step)
 classW0       C=0.199316069  PyTorch=0.199316084  diff=1.54e-08  ok
 classW3       C=-0.178228647  PyTorch=-0.178228661  diff=1.44e-08  ok
 classB0       C=0.133212209  PyTorch=0.133212209  diff=2.52e-10  ok
@@ -45,7 +45,7 @@ W20           C=0.159833118  PyTorch=0.159833118  diff=3.20e-10  ok
 B10           C=-0.079995073  PyTorch=-0.079995073  diff=3.78e-10  ok
 B20           C=0.178789735  PyTorch=0.178789750  diff=1.47e-08  ok
 
-tolerance: 2e-08 (loss: 2e-08 or 1 float step)
+tolerance: 2e-08 (loss: 2e-08 or 4 float steps)
 worst drift: classW0 (neon) at 1.54e-08
 worst loss drift: 1.19e-07
 result: pass

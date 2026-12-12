@@ -1,1 +1,1 @@
--Wall -O3 -march=native -flto
+-Wall -O3 -march=native -flto -pthread
