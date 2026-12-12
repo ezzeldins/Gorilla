@@ -20,11 +20,26 @@ typedef struct {
     Tensor *classB;
 } Transformer;
 
+typedef struct {
+    Tensor *Q;
+    Tensor *K;
+    Tensor *V;
+    Tensor **probabilities;
+    Tensor *concatenatedHeads;
+    Tensor *firstResidualConnection;
+    Tensor *x;
+    Tensor *hidden;
+    Tensor *leakyHidden;
+    Tensor *secondResidualConnection;
+} EncoderLayerCache;
+
 Transformer *transformerCreate(ModelConfig *modelConfig);
 void transformerFree(Transformer *transformer, ModelConfig *modelConfig);
 
 Tensor *feedForward(Tensor *x, Tensor *W1, Tensor *B1, Tensor *W2, Tensor *B2);
 Tensor *encoderLayerForward(Tensor *input, EncoderLayer *layer, ModelConfig *modelConfig);
+Tensor *encoderLayerForwardCache(Tensor *input, EncoderLayer *layer, ModelConfig *modelConfig, EncoderLayerCache *cache);
+void encoderLayerCacheFree(EncoderLayerCache *cache, ModelConfig *modelConfig);
 Tensor *encoderStack(Tensor *input, Transformer *transformer, int numLayers, ModelConfig *modelConfig);
 Tensor *meanPool(Tensor *input);
 Tensor *classificationHead(Tensor *pooled, Tensor *classW, Tensor *classB);

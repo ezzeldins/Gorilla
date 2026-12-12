@@ -4,11 +4,19 @@
 #include "tensorGrad.h"
 
 void singleHeadAttentionBackward (Tensor *Q, Tensor *K, Tensor *V, Tensor *dScores, Tensor *dQ, Tensor *dK, Tensor *dV, int d_k) {
-    // 1. re-compute needed forward intermediates
+    // no cache here, so compute the softmax again
     Tensor *Kt = transpose(K), *scores = multiply(Q, Kt);
-    float scale_factor = 1.0f / sqrtf((float)d_k);
-    Tensor *scaledScores = scale(scores, scale_factor), *softed = softmax(scaledScores);
+    Tensor *scaledScores = scale(scores, 1.0f / sqrt(d_k)), *softed = softmax(scaledScores);
 
+    singleHeadAttentionBackwardCache(Q, K, V, softed, dScores, dQ, dK, dV, d_k);
+
+    tensorFree(Kt), tensorFree(scores), tensorFree(scaledScores), tensorFree(softed);
+}
+
+void singleHeadAttentionBackwardCache (Tensor *Q, Tensor *K, Tensor *V, Tensor *softed, Tensor *dScores, Tensor *dQ, Tensor *dK, Tensor *dV, int d_k) {
+    // 1. K^T is needed again, DW it's small
+    Tensor *Kt = transpose(K);
+    float scale_factor = 1.0f / sqrt(d_k);
 
     // 2. Output = softed * V
     // dV = softed^T * dScores
@@ -25,6 +33,7 @@ void singleHeadAttentionBackward (Tensor *Q, Tensor *K, Tensor *V, Tensor *dScor
         dSofted->data[i] = softed->grad[i];
 
     // 3. Backprop Softmax
+    Tensor *scaledScores = tensorCreate(softed->rows, softed->cols); // only holds the gradient, its data is never read
     Tensor *dScaled = tensorCreate(scaledScores->rows, scaledScores->cols);
     softmaxBackward(scaledScores, softed, dSofted);
     for (int i = 0; i < dScaled->rows * dScaled->cols; i++)
@@ -47,6 +56,6 @@ void singleHeadAttentionBackward (Tensor *Q, Tensor *K, Tensor *V, Tensor *dScor
                 dK->data[i * dK->cols + j] += Kt->grad[j * Kt->cols + i];
     }
 
-    tensorFree(Kt), tensorFree(scores), tensorFree(scaledScores), tensorFree(softed);
+    tensorFree(Kt), tensorFree(scaledScores);
     tensorFree(dSofted), tensorFree(dScaled), tensorFree(dUnscaled);
 }
