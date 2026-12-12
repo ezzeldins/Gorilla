@@ -18,31 +18,26 @@ void singleHeadAttentionBackwardCache (Tensor *Q, Tensor *K, Tensor *V, Tensor *
     Tensor *Kt = transpose(K);
     float scale_factor = 1.0f / sqrt(d_k);
 
-    // 2. Output = softed * V
-    // dV = softed^T * dScores
+
     multiplyBackwardB(softed, V, dScores);
     if (dV && V->grad) {
         for (int i = 0; i < dV->rows * dV->cols; i++)
             dV->data[i] += V->grad[i];
     }
 
-    // dSofted = dScores * V^T
     Tensor *dSofted = tensorCreate(softed->rows, softed->cols);
     multiplyBackwardA(softed, V, dScores);
     for (int i = 0; i < softed->rows * softed->cols; i++)
         dSofted->data[i] = softed->grad[i];
 
-    // 3. Backprop Softmax
     Tensor *scaledScores = tensorCreate(softed->rows, softed->cols); // only holds the gradient, its data is never read
     Tensor *dScaled = tensorCreate(scaledScores->rows, scaledScores->cols);
     softmaxBackward(scaledScores, softed, dSofted);
     for (int i = 0; i < dScaled->rows * dScaled->cols; i++)
         dScaled->data[i] = scaledScores->grad[i];
 
-    // 4. Backprop scaling factor
     Tensor *dUnscaled = scale(dScaled, scale_factor);
 
-    // 5. Backprop [Q * K^T]
     multiplyBackwardA(Q, Kt, dUnscaled), multiplyBackwardB(Q, Kt, dUnscaled);
 
     if (dQ && Q->grad) {

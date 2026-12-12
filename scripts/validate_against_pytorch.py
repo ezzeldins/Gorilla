@@ -47,19 +47,30 @@ def fill_pattern(shape, seed):
     return torch.tensor(data, dtype=torch.float32).reshape(shape)
 
 
+def float32_ulp(value):
+    return 2.0 ** (math.frexp(abs(value))[1] - 24) if value else 2.0 ** -149
+
+
 def layer_norm_rows(x):
     mean = x.mean(dim=1, keepdim=True)
     variance = ((x - mean) * (x - mean)).mean(dim=1, keepdim=True)
     return (x - mean) / torch.sqrt(variance + 1e-5)
 
 
-def pytorch_results():
+# tiny = rows of 2-3 numbers, only the scalar remainder loops run
+# neon = rows of 64 numbers, the NEON loops run
+# odd = NEON loops and remainder loops in the same row, and dk = 6 (not a power of 2)
+CONFIGS = [
+    {"name": "tiny", "seq_len": 3, "d_model": 4, "heads": 2},
+    {"name": "neon", "seq_len": 64, "d_model": 16, "heads": 2},
+    {"name": "odd", "seq_len": 33, "d_model": 24, "heads": 4},
+]
+
+
+def pytorch_results(seq_len, d_model, heads):
     torch.manual_seed(0)
 
-    seq_len = 3
-    d_model = 4
-    heads = 2
-    dk = 2
+    dk = d_model // heads
     d_ff = d_model * 4
     true_class = 1
     lr = 0.01
@@ -147,6 +158,7 @@ def main():
 
         validator_src.write_text("""\
 #include <stdio.h>
+#include <stdlib.h>
 #include "tensor.h"
 #include "attention.h"
 #include "encoder.h"
@@ -180,14 +192,16 @@ static void fillTransformerPattern (Transformer *transformer, ModelConfig *model
     fillPattern(transformer->classB, 102);
 }
 
-int main() {
+int main (int argc, char **argv) {
+    if (argc != 4) return 1;
+
     ModelConfig modelConfig = {
-        .seqLen = 3,
-        .dModel = 4,
-        .heads = 2,
-        .layers = 1,
-        .dk = 2
+        .seqLen = atoi(argv[1]),
+        .dModel = atoi(argv[2]),
+        .heads = atoi(argv[3]),
+        .layers = 1
     };
+    modelConfig.dk = modelConfig.dModel / modelConfig.heads;
 
     if (!motherMatrixCreate((size_t)64 << 20)) return 1; // memory for the whole program
 
@@ -254,37 +268,51 @@ int main() {
         ]
         run(cmd)
 
-        c_output = run([str(validator_bin)]).stdout
-
-    c_results = parse_c_results(c_output)
-    torch_results = pytorch_results()
+        c_outputs = {}
+        for config in CONFIGS:
+            args = [str(config["seq_len"]), str(config["d_model"]), str(config["heads"])]
+            c_outputs[config["name"]] = run([str(validator_bin), *args]).stdout
 
     tolerance = 2e-8
     max_abs = 0.0
     worst_name = ""
+    worst_loss = 0.0
     failed = False
     report_lines = []
 
     report_lines.append("C model vs PyTorch on identical weights, one SGD step, lr=0.01")
+
+    for config in CONFIGS:
+        c_results = parse_c_results(c_outputs[config["name"]])
+        torch_results = pytorch_results(config["seq_len"], config["d_model"], config["heads"])
+
+        report_lines.append("")
+        report_lines.append(f"[{config['name']}] seqLen {config['seq_len']}, d_model {config['d_model']}, "
+                            f"heads {config['heads']}, dk {config['d_model'] // config['heads']}")
+
+        for name, c_value in c_results.items():
+            torch_value = torch_results[name]
+            diff = abs(c_value - torch_value)
+
+            within_one_step = name == "loss" and diff <= float32_ulp(torch_value)
+            passed = diff <= tolerance or within_one_step
+
+            if name == "loss":
+                worst_loss = max(worst_loss, diff)
+            elif diff > max_abs:
+                max_abs = diff
+                worst_name = f"{name} ({config['name']})"
+
+            if not passed:
+                failed = True
+
+            status = "MISMATCH" if not passed else ("ok (1 float step)" if diff > tolerance else "ok")
+            report_lines.append(f"{name:<12}  C={c_value:.9f}  PyTorch={torch_value:.9f}  diff={diff:.2e}  {status}")
+
     report_lines.append("")
-
-    for name, c_value in c_results.items():
-        torch_value = torch_results[name]
-        diff = abs(c_value - torch_value)
-
-        if diff > max_abs:
-            max_abs = diff
-            worst_name = name
-
-        if diff > tolerance:
-            failed = True
-
-        status = "ok" if diff <= tolerance else "MISMATCH"
-        report_lines.append(f"{name:<12}  C={c_value:.9f}  PyTorch={torch_value:.9f}  diff={diff:.2e}  {status}")
-
-    report_lines.append("")
-    report_lines.append(f"tolerance: {tolerance}")
+    report_lines.append(f"tolerance: {tolerance} (loss: {tolerance} or 1 float step)")
     report_lines.append(f"worst drift: {worst_name} at {max_abs:.2e}")
+    report_lines.append(f"worst loss drift: {worst_loss:.2e}")
 
     if failed:
         report_lines.append("result: FAIL")

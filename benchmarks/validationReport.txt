@@ -1,5 +1,6 @@
 C model vs PyTorch on identical weights, one SGD step, lr=0.01
 
+[tiny] seqLen 3, d_model 4, heads 2, dk 2
 loss          C=0.630277216  PyTorch=0.630277216  diff=4.34e-10  ok
 classW0       C=0.203743994  PyTorch=0.203744009  diff=1.51e-08  ok
 classW3       C=-0.180014461  PyTorch=-0.180014476  diff=1.52e-08  ok
@@ -14,6 +15,37 @@ W20           C=0.159998655  PyTorch=0.159998655  diff=3.19e-10  ok
 B10           C=-0.080057710  PyTorch=-0.080057710  diff=4.09e-10  ok
 B20           C=0.179864377  PyTorch=0.179864392  diff=1.47e-08  ok
 
-tolerance: 2e-08
-worst drift: classW3 at 1.52e-08
+[neon] seqLen 64, d_model 16, heads 2, dk 8
+loss          C=1.135626912  PyTorch=1.135626912  diff=1.17e-10  ok
+classW0       C=0.199316069  PyTorch=0.199316084  diff=1.54e-08  ok
+classW3       C=-0.178228647  PyTorch=-0.178228661  diff=1.44e-08  ok
+classB0       C=0.133212209  PyTorch=0.133212209  diff=2.52e-10  ok
+classB1       C=-0.093212202  PyTorch=-0.093212210  diff=7.64e-09  ok
+WQ0           C=0.119999997  PyTorch=0.119999997  diff=3.18e-10  ok
+WK1           C=-0.060000043  PyTorch=-0.060000043  diff=3.62e-10  ok
+WV2           C=-0.159995794  PyTorch=-0.159995794  diff=2.96e-10  ok
+WO3           C=0.220034480  PyTorch=0.220034480  diff=9.49e-11  ok
+W10           C=-0.019970486  PyTorch=-0.019970486  diff=5.94e-11  ok
+W20           C=0.159789145  PyTorch=0.159789145  diff=7.17e-12  ok
+B10           C=-0.079725556  PyTorch=-0.079725556  diff=7.56e-11  ok
+B20           C=0.178946167  PyTorch=0.178946182  diff=1.51e-08  ok
+
+[odd] seqLen 33, d_model 24, heads 4, dk 6
+loss          C=1.212163806  PyTorch=1.212163925  diff=1.19e-07  ok (1 float step)
+classW0       C=0.198992759  PyTorch=0.198992774  diff=1.49e-08  ok
+classW3       C=-0.177748814  PyTorch=-0.177748829  diff=1.51e-08  ok
+classB0       C=0.132975534  PyTorch=0.132975534  diff=3.95e-10  ok
+classB1       C=-0.092975520  PyTorch=-0.092975527  diff=7.05e-09  ok
+WQ0           C=0.120000049  PyTorch=0.120000049  diff=4.72e-10  ok
+WK1           C=-0.060001366  PyTorch=-0.060001366  diff=1.60e-10  ok
+WV2           C=-0.159966245  PyTorch=-0.159966245  diff=2.94e-10  ok
+WO3           C=0.219990909  PyTorch=0.219990909  diff=9.96e-11  ok
+W10           C=-0.019920168  PyTorch=-0.019920168  diff=4.45e-10  ok
+W20           C=0.159833118  PyTorch=0.159833118  diff=3.20e-10  ok
+B10           C=-0.079995073  PyTorch=-0.079995073  diff=3.78e-10  ok
+B20           C=0.178789735  PyTorch=0.178789750  diff=1.47e-08  ok
+
+tolerance: 2e-08 (loss: 2e-08 or 1 float step)
+worst drift: classW0 (neon) at 1.54e-08
+worst loss drift: 1.19e-07
 result: pass

@@ -51,7 +51,6 @@ def pytorch_results(seq_len=1024, d_model=64, heads=8, layers=6, num_steps=200, 
 
     dk = d_model // heads
     d_ff = d_model * 4
-    true_class = 1
 
     layer_params = []
     for i in range(layers):
@@ -76,13 +75,15 @@ def pytorch_results(seq_len=1024, d_model=64, heads=8, layers=6, num_steps=200, 
         all_params.extend(lp.values())
 
     optimizer = torch.optim.Adam(all_params, lr=lr, betas=(0.9, 0.999), eps=1e-8)
+    # two inputs with opposite labels, so the loss doesn't go to 0 and every step has real gradients
     x = fill_pattern((seq_len, d_model), 3)
+    x_other = fill_pattern((seq_len, d_model), 7)
 
     losses = []
     d_head = d_model // heads
 
-    for _ in range(num_steps):
-        curr_x = x
+    for step in range(num_steps):
+        curr_x = x_other if step % 2 else x
         for lp in layer_params:
             Q = curr_x @ lp["W_Q"]
             K = curr_x @ lp["W_K"]
@@ -114,6 +115,7 @@ def pytorch_results(seq_len=1024, d_model=64, heads=8, layers=6, num_steps=200, 
         pooled = curr_x.mean(dim=0, keepdim=True)
         logits = pooled @ classW + classB
         probs = torch.softmax(logits, dim=1)
+        true_class = 0 if step % 2 else 1
         loss = -torch.log(torch.clamp(probs[0, true_class], min=1e-7))
 
         losses.append(float(loss.detach().item()))
@@ -178,7 +180,7 @@ static void fillTransformerPattern (Transformer *transformer, ModelConfig *model
     fillPattern(transformer->classB, 102);
 }}
 
-int main() {{
+int main(void) {{
     ModelConfig modelConfig = {{
         .seqLen = {seq_len},
         .dModel = {d_model},
@@ -189,21 +191,22 @@ int main() {{
 
     if (!motherMatrixCreate((size_t)512 << 20)) return 1; // memory for the whole program, peak is about 252 MB
 
-    Tensor *input = tensorCreate(modelConfig.seqLen, modelConfig.dModel);
+    Tensor *input = tensorCreate(modelConfig.seqLen, modelConfig.dModel), *inputOther = tensorCreate(modelConfig.seqLen, modelConfig.dModel);
     Transformer *transformer = transformerCreate(&modelConfig);
 
-    fillPattern(input, 3);
+    fillPattern(input, 3), fillPattern(inputOther, 7);
     fillTransformerPattern(transformer, &modelConfig);
 
     AdamOptimizer *optimizer = adamCreate(transformer, &modelConfig, {lr}f);
 
     for (int step = 0; step < {num_steps}; step++) {{
-        float loss = trainAdam(transformer, input, 1, &modelConfig, optimizer);
+        // even steps: input, class 1 | odd steps: inputOther, class 0
+        float loss = trainAdam(transformer, step % 2 ? inputOther : input, step % 2 ? 0 : 1, &modelConfig, optimizer);
         printf("STEP %d LOSS %.9f\\n", step, loss);
     }}
 
     adamFree(optimizer, &modelConfig);
-    tensorFree(input);
+    tensorFree(input), tensorFree(inputOther);
     transformerFree(transformer, &modelConfig);
     motherMatrixFree();
 
@@ -259,6 +262,7 @@ int main() {{
 
     report_lines = []
     report_lines.append(f"Gate B: C Model vs PyTorch ({num_steps} Adam Steps @ Real Scale: d_model={d_model}, seq_len={seq_len}, layers={layers}, heads={heads})")
+    report_lines.append("two inputs with opposite labels (class 1, class 0), one per step")
     report_lines.append("")
     report_lines.append(f"{'Step':<8}  {'C Loss':<14}  {'PyTorch Loss':<14}  {'Loss Diff':<12}  {'Status'}")
     report_lines.append("-" * 62)

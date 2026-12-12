@@ -13,7 +13,7 @@
 
 extern ModelConfig modelConfig;
 
-void backwardTest() {
+void backwardTest(void) {
     Tensor *input = tensorCreate(3, modelConfig.dModel);
     randomDataFill(input);
 
