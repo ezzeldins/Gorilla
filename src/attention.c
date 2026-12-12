@@ -1,5 +1,4 @@
 #include <math.h>
-#include<stdlib.h>
 #include<stdio.h>
 #include "tensor.h"
 #include "attention.h"
@@ -25,24 +24,29 @@ Tensor* tensorSlice (Tensor *tensor, int colStart, int colEnd) {
     return slice;
 }
 
-static Tensor *attention (Tensor *query, Tensor *key, Tensor *value, int dk) {
+static Tensor *attention (Tensor *query, Tensor *key, Tensor *value, int dk, Tensor **probability) {
     Tensor *kt = transpose(key);
     Tensor *E = multiply(query, kt);
     tensorFree(kt);
-    
+
     Tensor *scaled = scale(E, 1.0f / sqrt(dk));
     tensorFree(E);
 
     Tensor *softed = softmax(scaled);
     tensorFree(scaled);
-    
+
     Tensor *scores = multiply(softed, value);
-    tensorFree(softed);
+    if (probability) *probability = softed;
+    else tensorFree(softed);
 
     return scores;
 }
 
 Tensor **multiHeadAttention (Tensor *query, Tensor *key, Tensor *value, ModelConfig *modelConfig) {
+    return multiHeadAttentionCache(query, key, value, modelConfig, NULL);
+}
+
+Tensor **multiHeadAttentionCache (Tensor *query, Tensor *key, Tensor *value, ModelConfig *modelConfig, Tensor **probabilities) {
     Tensor **heads = motherMatrixBorrow(sizeof(Tensor*) * modelConfig->heads);
     int dHead = modelConfig->dModel / modelConfig->heads;
 
@@ -51,7 +55,7 @@ Tensor **multiHeadAttention (Tensor *query, Tensor *key, Tensor *value, ModelCon
         Tensor *q = tensorSlice(query, colStart, colEnd);
         Tensor *k = tensorSlice(key, colStart, colEnd);
         Tensor *v = tensorSlice(value, colStart, colEnd);
-        heads[h] = attention(q, k, v, modelConfig->dk);
+        heads[h] = attention(q, k, v, modelConfig->dk, probabilities ? &probabilities[h] : NULL);
         tensorFree(q); tensorFree(k); tensorFree(v);
     }
 

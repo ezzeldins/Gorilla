@@ -1,4 +1,3 @@
-#include <stdlib.h>
 #include "tensor.h"
 #include "attention.h"
 #include "encoder.h"
@@ -74,33 +73,60 @@ Tensor *feedForward (Tensor *x, Tensor *W1, Tensor *B1, Tensor *W2, Tensor *B2) 
 }
 
 Tensor *encoderLayerForward (Tensor *input, EncoderLayer *layer, ModelConfig *modelConfig) {
-    Tensor *Q = multiply(input, layer->W_Q), *K = multiply(input, layer->W_K), *V = multiply(input, layer->W_V);
+    EncoderLayerCache cache;
+    Tensor *output = encoderLayerForwardCache(input, layer, modelConfig, &cache);
+    encoderLayerCacheFree(&cache, modelConfig);
 
-    Tensor **heads = multiHeadAttention(Q, K, V, modelConfig);
-    tensorFree(Q); tensorFree(K); tensorFree(V);
+    return output;
+}
 
-    Tensor *concatenatedHeads = tensorConcat(heads, modelConfig);
+Tensor *encoderLayerForwardCache (Tensor *input, EncoderLayer *layer, ModelConfig *modelConfig, EncoderLayerCache *cache) {
+    cache->Q = multiply(input, layer->W_Q), cache->K = multiply(input, layer->W_K), cache->V = multiply(input, layer->W_V);
+
+    cache->probabilities = motherMatrixBorrow(sizeof(Tensor*) * modelConfig->heads);
+    Tensor **heads = multiHeadAttentionCache(cache->Q, cache->K, cache->V, modelConfig, cache->probabilities);
+
+    cache->concatenatedHeads = tensorConcat(heads, modelConfig);
     for (int h = 0; h < modelConfig->heads; h++) tensorFree(heads[h]);
     motherMatrixReturn(heads);
 
-    Tensor *attentionOut = multiply(concatenatedHeads, layer->W_O);
-    tensorFree(concatenatedHeads);
+    Tensor *attentionOut = multiply(cache->concatenatedHeads, layer->W_O);
+    cache->firstResidualConnection = add(input, attentionOut);
+    tensorFree(attentionOut);
 
-    Tensor *firstResidualConnection = add(input, attentionOut);
-    tensorFree(attentionOut); 
+    cache->x = layerNormalization(cache->firstResidualConnection);
 
-    Tensor *x = layerNormalization(firstResidualConnection);
-    tensorFree(firstResidualConnection);
+    Tensor *theta = multiply(cache->x, layer->W1);
+    cache->hidden = addBias(theta, layer->B1);
+    tensorFree(theta);
 
-    Tensor *ffnOut = feedForward(x, layer->W1, layer->B1, layer->W2, layer->B2);
+    cache->leakyHidden = leakyRelu(cache->hidden, 0.01f);
+    Tensor *beta = multiply(cache->leakyHidden, layer->W2);
+    Tensor *ffnOut = addBias(beta, layer->B2);
+    tensorFree(beta);
 
-    Tensor *y = add(x, ffnOut);
-    tensorFree(x); tensorFree(ffnOut);
+    cache->secondResidualConnection = add(cache->x, ffnOut);
+    tensorFree(ffnOut);
 
-    Tensor *output = layerNormalization(y);
-    tensorFree(y);
+    return layerNormalization(cache->secondResidualConnection);
+}
 
-    return output;
+void encoderLayerCacheFree (EncoderLayerCache *cache, ModelConfig *modelConfig) {
+    if (!cache) return;
+
+    if (cache->probabilities) {
+        for (int h = 0; h < modelConfig->heads; h++) tensorFree(cache->probabilities[h]);
+        motherMatrixReturn(cache->probabilities);
+    }
+
+    tensorFree(cache->Q), tensorFree(cache->K), tensorFree(cache->V), tensorFree(cache->concatenatedHeads);
+    tensorFree(cache->firstResidualConnection), tensorFree(cache->x), tensorFree(cache->hidden);
+    tensorFree(cache->leakyHidden), tensorFree(cache->secondResidualConnection);
+
+    cache->probabilities = NULL;
+    cache->Q = NULL, cache->K = NULL, cache->V = NULL, cache->concatenatedHeads = NULL;
+    cache->firstResidualConnection = NULL, cache->x = NULL, cache->hidden = NULL;
+    cache->leakyHidden = NULL, cache->secondResidualConnection = NULL;
 }
 
 

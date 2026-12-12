@@ -164,7 +164,7 @@ int main() {{
         .dk = {dk}
     }};
 
-    if (!motherMatrixCreate((size_t)256 << 20)) return 1; // memory for the whole program, peak is about 51 MB
+    if (!motherMatrixCreate((size_t)512 << 20)) return 1; // memory for the whole program, peak is about 252 MB
 
     Tensor *input = tensorCreate(modelConfig.seqLen, modelConfig.dModel);
     Transformer *transformer = transformerCreate(&modelConfig);
