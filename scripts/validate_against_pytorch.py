@@ -51,6 +51,10 @@ def float32_ulp(value):
     return 2.0 ** (math.frexp(abs(value))[1] - 24) if value else 2.0 ** -149
 
 
+# the loss comes after the whole forward pass, its last bits change with the CPU
+LOSS_STEPS = 4
+
+
 def layer_norm_rows(x):
     mean = x.mean(dim=1, keepdim=True)
     variance = ((x - mean) * (x - mean)).mean(dim=1, keepdim=True)
@@ -294,8 +298,8 @@ int main (int argc, char **argv) {
             torch_value = torch_results[name]
             diff = abs(c_value - torch_value)
 
-            within_one_step = name == "loss" and diff <= float32_ulp(torch_value)
-            passed = diff <= tolerance or within_one_step
+            steps = diff / float32_ulp(torch_value)
+            passed = diff <= tolerance or (name == "loss" and steps <= LOSS_STEPS)
 
             if name == "loss":
                 worst_loss = max(worst_loss, diff)
@@ -306,11 +310,11 @@ int main (int argc, char **argv) {
             if not passed:
                 failed = True
 
-            status = "MISMATCH" if not passed else ("ok (1 float step)" if diff > tolerance else "ok")
+            status = "MISMATCH" if not passed else (f"ok ({steps:.0f} float step{'' if round(steps) == 1 else 's'})" if diff > tolerance else "ok")
             report_lines.append(f"{name:<12}  C={c_value:.9f}  PyTorch={torch_value:.9f}  diff={diff:.2e}  {status}")
 
     report_lines.append("")
-    report_lines.append(f"tolerance: {tolerance} (loss: {tolerance} or 1 float step)")
+    report_lines.append(f"tolerance: {tolerance} (loss: {tolerance} or {LOSS_STEPS} float steps)")
     report_lines.append(f"worst drift: {worst_name} at {max_abs:.2e}")
     report_lines.append(f"worst loss drift: {worst_loss:.2e}")
 

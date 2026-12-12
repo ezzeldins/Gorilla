@@ -29,6 +29,7 @@ jobs:
 
       - name: Validate Gradients against PyTorch
         run: |
+          lscpu | grep "Model name"
           make validate
           cat benchmarks/validationReport.txt
 
