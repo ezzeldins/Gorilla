@@ -1,23 +1,22 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
 #if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
 #include <arm_neon.h>
 #endif
 #include "tensor.h"
+#include "motherMatrix.h"
+
+#define TENSOR_HEADER_SIZE (((sizeof(Tensor) + MOTHER_ALIGNMENT - 1) / MOTHER_ALIGNMENT) * MOTHER_ALIGNMENT)
 
 Tensor *tensorCreate (int rows, int cols) {
-	Tensor *newMatrix = malloc(sizeof(Tensor));
+	Tensor *newMatrix = motherMatrixBorrow(TENSOR_HEADER_SIZE + (size_t)rows * cols * sizeof(float));
 	if (newMatrix == NULL) return NULL;
 
 	newMatrix->rows = rows, newMatrix->cols = cols;
-	newMatrix->data = malloc(rows * cols * sizeof(float));
+	newMatrix->data = (float *)((char *)newMatrix + TENSOR_HEADER_SIZE);
 	newMatrix->grad = NULL;
-
-	if (newMatrix->data == NULL) {
-		free(newMatrix);
-		return NULL;
-	}
 
 	return newMatrix;
 }
@@ -25,9 +24,8 @@ Tensor *tensorCreate (int rows, int cols) {
 void tensorFree (Tensor *matrix) {
 	if (!matrix) return;
 
-	free(matrix->data);
-	if (matrix->grad) free(matrix->grad);
-	free(matrix);
+	if (matrix->grad) motherMatrixReturn(matrix->grad);
+	motherMatrixReturn(matrix);
 }
 
 void fill (Tensor *matrix, float *weights, int totalSize) {
@@ -170,6 +168,28 @@ Tensor *scale (Tensor *matrix, float scale) {
 	return scaled;
 }
 
+#if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+static inline float32x4_t expNeon (float32x4_t x) {
+	uint32x4_t tooSmall = vcltq_f32(x, vdupq_n_f32(-87.3365447505f));
+	x = vmaxq_f32(x, vdupq_n_f32(-87.3365447505f));
+
+	float32x4_t n = vrndnq_f32(vmulq_n_f32(x, 1.44269504088896341f));
+	float32x4_t r = vfmsq_f32(x, n, vdupq_n_f32(0.693359375f));
+	r = vfmsq_f32(r, n, vdupq_n_f32(-2.12194440e-4f));
+
+	float32x4_t p = vdupq_n_f32(1.9875691500e-4f);
+	p = vfmaq_f32(vdupq_n_f32(1.3981999507e-3f), p, r);
+	p = vfmaq_f32(vdupq_n_f32(8.3334519073e-3f), p, r);
+	p = vfmaq_f32(vdupq_n_f32(4.1665795894e-2f), p, r);
+	p = vfmaq_f32(vdupq_n_f32(1.6666665459e-1f), p, r);
+	p = vfmaq_f32(vdupq_n_f32(5.0000001201e-1f), p, r);
+	float32x4_t expR = vaddq_f32(vfmaq_f32(r, vmulq_f32(r, r), p), vdupq_n_f32(1.0f)); // exp(r) = 1 + r + r ^ 2 * p
+
+	int32x4_t powerOfTwo = vshlq_n_s32(vaddq_s32(vcvtq_s32_f32(n), vdupq_n_s32(127)), 23); // 2^n = n in the exponent bits
+	return vbslq_f32(tooSmall, vdupq_n_f32(0.0f), vmulq_f32(expR, vreinterpretq_f32_s32(powerOfTwo)));
+}
+#endif
+
 Tensor *softmax (Tensor *matrix) {
 	Tensor *activated = tensorCreate(matrix->rows, matrix->cols);
 	
@@ -187,8 +207,15 @@ Tensor *softmax (Tensor *matrix) {
 		for (; j < matrix->cols; j++)
 			if (matrix->data[i * matrix->cols + j] > maxVal) maxVal = matrix->data[i * matrix->cols + j];
 
-		float dominator = 0.0f;
-		for (j = 0; j < matrix->cols; j++) {
+		float32x4_t vmaxRow = vdupq_n_f32(maxVal), vsum = vdupq_n_f32(0.0f);
+		for (j = 0; j <= matrix->cols - 4; j += 4) {
+			float32x4_t ve = expNeon(vsubq_f32(vld1q_f32(&matrix->data[i * matrix->cols + j]), vmaxRow));
+			vst1q_f32(&activated->data[i * activated->cols + j], ve);
+			vsum = vaddq_f32(vsum, ve); // 4 sums at once, one long chain of adds was slow
+		}
+
+		float dominator = vaddvq_f32(vsum);
+		for (; j < matrix->cols; j++) {
 			float e = (float)exp(matrix->data[i * matrix->cols + j] - maxVal);
 			activated->data[i * activated->cols + j] = e;
 			dominator += e;
@@ -282,6 +309,9 @@ void tensorPrint (Tensor *matrix) {
 }
 
 void tensorRequiresGrad (Tensor *tensor) {
-	if (!tensor->grad)
-		tensor->grad = calloc(tensor->rows * tensor->cols, sizeof(float));
+	if (tensor->grad) return;
+
+	size_t gradSize = (size_t)tensor->rows * tensor->cols * sizeof(float);
+	tensor->grad = motherMatrixBorrow(gradSize);
+	if (tensor->grad) memset(tensor->grad, 0, gradSize); // old memory, so we set it to zero
 }

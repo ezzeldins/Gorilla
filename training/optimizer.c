@@ -1,6 +1,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include "optimizer.h"
+#include "motherMatrix.h"
 
 static AdamState adamStateCreate (Tensor *tensor) {
     AdamState state;
@@ -66,12 +67,12 @@ void sgdTransformer (Transformer *transformer, ModelConfig *modelConfig, float l
 AdamOptimizer *adamCreate (Transformer *transformer, ModelConfig *modelConfig, float learningRate) {
     if (!transformer || !modelConfig) return NULL;
 
-    AdamOptimizer *optimizer = malloc(sizeof(AdamOptimizer));
+    AdamOptimizer *optimizer = motherMatrixBorrow(sizeof(AdamOptimizer));
     if (!optimizer) return NULL;
 
-    optimizer->layers = malloc(sizeof(AdamLayerState) * modelConfig->layers);
+    optimizer->layers = motherMatrixBorrow(sizeof(AdamLayerState) * modelConfig->layers);
     if (!optimizer->layers) {
-        free(optimizer);
+        motherMatrixReturn(optimizer);
         return NULL;
     }
 
@@ -108,11 +109,11 @@ void adamFree (AdamOptimizer *optimizer, ModelConfig *modelConfig) {
             adamStateFree(&optimizer->layers[i].W1), adamStateFree(&optimizer->layers[i].W2);
             adamStateFree(&optimizer->layers[i].B1), adamStateFree(&optimizer->layers[i].B2);
         }
-        free(optimizer->layers);
+        motherMatrixReturn(optimizer->layers);
     }
 
     adamStateFree(&optimizer->classW), adamStateFree(&optimizer->classB);
-    free(optimizer);
+    motherMatrixReturn(optimizer);
 }
 
 void adam (Tensor *tensor, AdamState *state, float learningRate, float beta1, float beta2, float epsilon, int timestep) {

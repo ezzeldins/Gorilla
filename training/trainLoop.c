@@ -2,9 +2,10 @@
 #include "trainLoop.h"
 #include "lossFunctions.h"
 #include "encoderGrad.h"
+#include "motherMatrix.h"
 
 static float trainForwardBackward (Transformer *transformer, Tensor *input, int trueClass, ModelConfig *modelConfig) {
-    Tensor **layerInputs = malloc(sizeof(Tensor*) * (modelConfig->layers + 1));
+    Tensor **layerInputs = motherMatrixBorrow(sizeof(Tensor*) * (modelConfig->layers + 1));
     if (!layerInputs) return 0.0f;
 
     layerInputs[0] = input;
@@ -31,7 +32,7 @@ static float trainForwardBackward (Transformer *transformer, Tensor *input, int 
 
     for (int i = 1; i <= modelConfig->layers; i++)
         tensorFree(layerInputs[i]);
-    free(layerInputs);
+    motherMatrixReturn(layerInputs);
 
     return loss;
 }

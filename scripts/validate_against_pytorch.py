@@ -151,6 +151,7 @@ def main():
 #include "attention.h"
 #include "encoder.h"
 #include "trainLoop.h"
+#include "motherMatrix.h"
 
 static void fillPattern (Tensor *tensor, int seed) {
     int totalSize = tensor->rows * tensor->cols;
@@ -188,6 +189,8 @@ int main() {
         .dk = 2
     };
 
+    if (!motherMatrixCreate((size_t)64 << 20)) return 1; // memory for the whole program
+
     Tensor *input = tensorCreate(modelConfig.seqLen, modelConfig.dModel);
     Transformer *transformer = transformerCreate(&modelConfig);
 
@@ -212,6 +215,7 @@ int main() {
 
     tensorFree(input);
     transformerFree(transformer, &modelConfig);
+    motherMatrixFree();
 
     return 0;
 }
@@ -220,6 +224,7 @@ int main() {
         sources = [
             str(validator_src),
             "src/tensor.c",
+            "src/motherMatrix.c",
             "src/attention.c",
             "src/encoder.c",
             "training/attentionGrad.c",

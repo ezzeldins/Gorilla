@@ -4,6 +4,7 @@
 #include "tensor.h"
 #include "attention.h"
 #include "tests.h"
+#include "motherMatrix.h"
 
 extern ModelConfig modelConfig;
 
@@ -22,7 +23,7 @@ void attentionTest() {
     tensorPrint(concat);
 
     for (int i = 0; i < modelConfig.heads; i++) tensorFree(heads[i]);
-    free(heads);
+    motherMatrixReturn(heads);
 
     tensorFree(Q), tensorFree(K), tensorFree(V);
     tensorFree(concat);
