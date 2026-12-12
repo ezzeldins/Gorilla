@@ -3,6 +3,7 @@
 #include<stdio.h>
 #include "tensor.h"
 #include "attention.h"
+#include "motherMatrix.h"
 
 ModelConfig modelConfig = {
     .seqLen = SEQ_LEN,
@@ -42,7 +43,7 @@ static Tensor *attention (Tensor *query, Tensor *key, Tensor *value, int dk) {
 }
 
 Tensor **multiHeadAttention (Tensor *query, Tensor *key, Tensor *value, ModelConfig *modelConfig) {
-    Tensor **heads = malloc(sizeof(Tensor*) * modelConfig->heads);
+    Tensor **heads = motherMatrixBorrow(sizeof(Tensor*) * modelConfig->heads);
     int dHead = modelConfig->dModel / modelConfig->heads;
 
     for (int h = 0; h < modelConfig->heads; h++) {

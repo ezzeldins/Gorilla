@@ -4,6 +4,7 @@
 #include "attention.h"
 #include "attentionGrad.h"
 #include "encoderGrad.h"
+#include "motherMatrix.h"
 
 static void tensorZeroData (Tensor *tensor) {
     int totalSize = tensor->rows * tensor->cols;
@@ -58,7 +59,7 @@ Tensor *encoderLayerBackward (Tensor *input, EncoderLayer *layer, Tensor *dOutpu
     Tensor **heads = multiHeadAttention(Q, K, V, modelConfig);
     Tensor *concatenatedHeads = tensorConcat(heads, modelConfig);
     for (int h = 0; h < modelConfig->heads; h++) tensorFree(heads[h]);
-    free(heads);
+    motherMatrixReturn(heads);
 
     Tensor *attentionOut = multiply(concatenatedHeads, layer->W_O);
     Tensor *firstResidualConnection = add(input, attentionOut);

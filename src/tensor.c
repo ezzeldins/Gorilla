@@ -1,23 +1,22 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
 #if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
 #include <arm_neon.h>
 #endif
 #include "tensor.h"
+#include "motherMatrix.h"
+
+#define TENSOR_HEADER_SIZE (((sizeof(Tensor) + MOTHER_ALIGNMENT - 1) / MOTHER_ALIGNMENT) * MOTHER_ALIGNMENT)
 
 Tensor *tensorCreate (int rows, int cols) {
-	Tensor *newMatrix = malloc(sizeof(Tensor));
+	Tensor *newMatrix = motherMatrixBorrow(TENSOR_HEADER_SIZE + (size_t)rows * cols * sizeof(float));
 	if (newMatrix == NULL) return NULL;
 
 	newMatrix->rows = rows, newMatrix->cols = cols;
-	newMatrix->data = malloc(rows * cols * sizeof(float));
+	newMatrix->data = (float *)((char *)newMatrix + TENSOR_HEADER_SIZE);
 	newMatrix->grad = NULL;
-
-	if (newMatrix->data == NULL) {
-		free(newMatrix);
-		return NULL;
-	}
 
 	return newMatrix;
 }
@@ -25,9 +24,8 @@ Tensor *tensorCreate (int rows, int cols) {
 void tensorFree (Tensor *matrix) {
 	if (!matrix) return;
 
-	free(matrix->data);
-	if (matrix->grad) free(matrix->grad);
-	free(matrix);
+	if (matrix->grad) motherMatrixReturn(matrix->grad);
+	motherMatrixReturn(matrix);
 }
 
 void fill (Tensor *matrix, float *weights, int totalSize) {
@@ -282,6 +280,9 @@ void tensorPrint (Tensor *matrix) {
 }
 
 void tensorRequiresGrad (Tensor *tensor) {
-	if (!tensor->grad)
-		tensor->grad = calloc(tensor->rows * tensor->cols, sizeof(float));
+	if (tensor->grad) return;
+
+	size_t gradSize = (size_t)tensor->rows * tensor->cols * sizeof(float);
+	tensor->grad = motherMatrixBorrow(gradSize);
+	if (tensor->grad) memset(tensor->grad, 0, gradSize); // old memory, so we set it to zero
 }

@@ -2,14 +2,15 @@
 #include "tensor.h"
 #include "attention.h"
 #include "encoder.h"
+#include "motherMatrix.h"
 
 Transformer *transformerCreate (ModelConfig *modelConfig) {
-    Transformer *transformer = malloc(sizeof(Transformer));
+    Transformer *transformer = motherMatrixBorrow(sizeof(Transformer));
     if (!transformer) return NULL;
 
-    transformer->layers = malloc(sizeof(EncoderLayer) * modelConfig->layers);
+    transformer->layers = motherMatrixBorrow(sizeof(EncoderLayer) * modelConfig->layers);
     if (!transformer->layers) {
-        free(transformer);
+        motherMatrixReturn(transformer);
         return NULL;
     }
 
@@ -47,12 +48,12 @@ void transformerFree (Transformer *transformer, ModelConfig *modelConfig) {
             tensorFree(transformer->layers[i].B1);
             tensorFree(transformer->layers[i].B2);
         }
-        free(transformer->layers);
+        motherMatrixReturn(transformer->layers);
     }
 
     tensorFree(transformer->classW), tensorFree(transformer->classB);
 
-    free(transformer);
+    motherMatrixReturn(transformer);
 }
 
 Tensor *feedForward (Tensor *x, Tensor *W1, Tensor *B1, Tensor *W2, Tensor *B2) {
@@ -80,7 +81,7 @@ Tensor *encoderLayerForward (Tensor *input, EncoderLayer *layer, ModelConfig *mo
 
     Tensor *concatenatedHeads = tensorConcat(heads, modelConfig);
     for (int h = 0; h < modelConfig->heads; h++) tensorFree(heads[h]);
-    free(heads);
+    motherMatrixReturn(heads);
 
     Tensor *attentionOut = multiply(concatenatedHeads, layer->W_O);
     tensorFree(concatenatedHeads);

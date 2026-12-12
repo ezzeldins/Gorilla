@@ -151,6 +151,7 @@ def main():
 #include "encoder.h"
 #include "optimizer.h"
 #include "trainLoop.h"
+#include "motherMatrix.h"
 
 static void fillPattern (Tensor *tensor, int seed) {{
     int totalSize = tensor->rows * tensor->cols;
@@ -186,6 +187,8 @@ int main() {{
         .dk = {dk}
     }};
 
+    if (!motherMatrixCreate((size_t)256 << 20)) return 1; // memory for the whole program, peak is about 51 MB
+
     Tensor *input = tensorCreate(modelConfig.seqLen, modelConfig.dModel);
     Transformer *transformer = transformerCreate(&modelConfig);
 
@@ -202,6 +205,7 @@ int main() {{
     adamFree(optimizer, &modelConfig);
     tensorFree(input);
     transformerFree(transformer, &modelConfig);
+    motherMatrixFree();
 
     return 0;
 }}
@@ -210,6 +214,7 @@ int main() {{
         sources = [
             str(validator_src),
             "src/tensor.c",
+            "src/motherMatrix.c",
             "src/attention.c",
             "src/encoder.c",
             "training/attentionGrad.c",
