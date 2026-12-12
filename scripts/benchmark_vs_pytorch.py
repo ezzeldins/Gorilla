@@ -36,8 +36,8 @@ def fill_pattern(shape, seed):
     return torch.tensor(data, dtype=torch.float32).reshape(shape)
 
 
-def pytorch_benchmark(d_model, seq_len, layers, heads, dk, d_ff, warmup=2, iterations=10):
-    torch.set_num_threads(1)
+def pytorch_benchmark(d_model, seq_len, layers, heads, dk, d_ff, warmup=2, iterations=10, threads=1):
+    torch.set_num_threads(threads)
 
     true_class = 1
     lr = 0.01
@@ -200,6 +200,7 @@ int main(void) {{
         "src/motherMatrix.c",
         "src/attention.c",
         "src/encoder.c",
+        "src/threadPool.c",
         "training/attentionGrad.c",
         "training/encoderGrad.c",
         "training/lossFunctions.c",
@@ -226,8 +227,17 @@ int main(void) {{
     return bench_bin
 
 
-def run_c_benchmark(bench_bin):
-    out = run([str(bench_bin)]).stdout
+def fast_cores():
+    try:
+        out = subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True).stdout
+        return max(1, int(out))
+    except (OSError, ValueError):
+        return os.cpu_count() or 1
+
+
+def run_c_benchmark(bench_bin, threads=1):
+    out = subprocess.run([str(bench_bin)], cwd=ROOT, check=True, text=True, capture_output=True,
+                         env={**os.environ, "GORILLA_THREADS": str(threads)}).stdout
     return float(out.split()[1])
 
 
@@ -243,6 +253,7 @@ def main():
     warmup = 2
     iterations = 10
     trials = 3
+    threads = fast_cores()
 
     print(f"Benchmarking Guerrilla Transformer vs PyTorch")
     print(f"Config: d_model={d_model}, seq_len={seq_len}, layers={layers}, heads={heads}")
@@ -251,6 +262,8 @@ def main():
     c_times = []
     scalar_times = []
     torch_times = []
+    c_threaded_times = []
+    torch_threaded_times = []
 
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp_path = Path(tmpdir)
@@ -262,6 +275,7 @@ def main():
 
         for _ in range(trials):
             c_times.append(run_c_benchmark(bench_bin))
+            c_threaded_times.append(run_c_benchmark(bench_bin, threads))
             if scalar_bin:
                 scalar_times.append(run_c_benchmark(scalar_bin))
             torch_times.append(
@@ -276,6 +290,9 @@ def main():
                     iterations=iterations,
                 )
             )
+            torch_threaded_times.append(
+                pytorch_benchmark(d_model, seq_len, layers, heads, dk, d_ff, warmup, iterations, threads)
+            )
 
     c_time = fmean(c_times)
     torch_time = fmean(torch_times)
@@ -286,7 +303,7 @@ def main():
 
     lines = []
     lines.append(
-        f"Training Step Speed Benchmark ({trials} trials, {iterations} iterations per trial, single-threaded)"
+        f"Training Step Speed Benchmark ({trials} trials, {iterations} iterations per trial, 1 thread, then {threads})"
     )
     lines.append(f"Config: d_model={d_model}, seq_len={seq_len}, layers={layers}, heads={heads}")
     lines.append("")
@@ -302,6 +319,16 @@ def main():
         lines.append(f"Winner: C Guerrilla ({speedup:.2f}x faster than PyTorch CPU)")
     else:
         lines.append(f"Winner: PyTorch CPU ({1.0 / speedup:.2f}x faster than C Guerrilla)")
+
+    ct, tt = fmean(c_threaded_times), fmean(torch_threaded_times)
+    lines.append("")
+    lines.append(f"{threads} threads (fast cores)")
+    lines.append(f"C Guerrilla:  {ct:.4f} sec avg  ({ct / iterations * 1e6:.2f} us/step)  [{c_time / ct:.2f}x vs 1 thread]")
+    lines.append(f"PyTorch CPU:  {tt:.4f} sec avg  ({tt / iterations * 1e6:.2f} us/step)  [{torch_time / tt:.2f}x vs 1 thread]")
+    if tt / ct >= 1.0:
+        lines.append(f"Winner: C Guerrilla ({tt / ct:.2f}x faster than PyTorch CPU)")
+    else:
+        lines.append(f"Winner: PyTorch CPU ({ct / tt:.2f}x faster than C Guerrilla)")
 
     report_text = "\n".join(lines) + "\n"
     REPORT.parent.mkdir(exist_ok=True)

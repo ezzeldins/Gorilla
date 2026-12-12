@@ -5,6 +5,7 @@
 #include "attentionGrad.h"
 #include "encoderGrad.h"
 #include "motherMatrix.h"
+#include "threadPool.h"
 
 static void tensorZeroData (Tensor *tensor) {
     int totalSize = tensor->rows * tensor->cols;
@@ -64,6 +65,34 @@ Tensor *encoderLayerBackward (Tensor *input, EncoderLayer *layer, Tensor *dOutpu
     return dInput;
 }
 
+typedef struct { Tensor *Q, *K, *V, *dConcatenatedHeads, *dQ, *dK, *dV; EncoderLayerCache *cache; ModelConfig *modelConfig; } HeadsBackwardJob;
+
+static void headsBackward (void *context, int start, int end) { // each head writes only its own columns
+    HeadsBackwardJob *job = context;
+    Tensor *Q = job->Q, *K = job->K, *V = job->V, *dConcatenatedHeads = job->dConcatenatedHeads, *dQ = job->dQ, *dK = job->dK, *dV = job->dV;
+    EncoderLayerCache *cache = job->cache;
+    ModelConfig *modelConfig = job->modelConfig;
+
+    int dHead = modelConfig->dModel / modelConfig->heads;
+    for (int h = start; h < end; h++) {
+        int colStart = h * dHead, colEnd = colStart + dHead;
+
+        Tensor *q = tensorSlice(Q, colStart, colEnd), *k = tensorSlice(K, colStart, colEnd), *v = tensorSlice(V, colStart, colEnd);
+        Tensor *dHeadOut = tensorSlice(dConcatenatedHeads, colStart, colEnd);
+        Tensor *dQHead = tensorCreate(q->rows, q->cols), *dKHead = tensorCreate(k->rows, k->cols), *dVHead = tensorCreate(v->rows, v->cols);
+        tensorZeroData(dQHead), tensorZeroData(dKHead), tensorZeroData(dVHead);
+
+        singleHeadAttentionBackwardCache(q, k, v, cache->probabilities[h], dHeadOut, dQHead, dKHead, dVHead, modelConfig->dk);
+        tensorSliceBackward(dQ, dQHead, colStart), tensorSliceBackward(dK, dKHead, colStart), tensorSliceBackward(dV, dVHead, colStart);
+
+        tensorFree(cache->probabilities[h]);
+        cache->probabilities[h] = NULL;
+
+        tensorFree(q), tensorFree(k), tensorFree(v), tensorFree(dHeadOut);
+        tensorFree(dQHead), tensorFree(dKHead), tensorFree(dVHead);
+    }
+}
+
 // fast way: the forward pass already saved everything in the cache
 Tensor *encoderLayerBackwardCache (Tensor *input, EncoderLayer *layer, EncoderLayerCache *cache, Tensor *dOutput, ModelConfig *modelConfig) {
     Tensor *Q = cache->Q, *K = cache->K, *V = cache->V, *concatenatedHeads = cache->concatenatedHeads;
@@ -105,24 +134,9 @@ Tensor *encoderLayerBackwardCache (Tensor *input, EncoderLayer *layer, EncoderLa
     Tensor *dQ = tensorCreate(Q->rows, Q->cols), *dK = tensorCreate(K->rows, K->cols), *dV = tensorCreate(V->rows, V->cols);
     tensorZeroData(dQ), tensorZeroData(dK), tensorZeroData(dV);
 
-    int dHead = modelConfig->dModel / modelConfig->heads;
-    for (int h = 0; h < modelConfig->heads; h++) {
-        int colStart = h * dHead, colEnd = colStart + dHead;
-
-        Tensor *q = tensorSlice(Q, colStart, colEnd), *k = tensorSlice(K, colStart, colEnd), *v = tensorSlice(V, colStart, colEnd);
-        Tensor *dHeadOut = tensorSlice(dConcatenatedHeads, colStart, colEnd);
-        Tensor *dQHead = tensorCreate(q->rows, q->cols), *dKHead = tensorCreate(k->rows, k->cols), *dVHead = tensorCreate(v->rows, v->cols);
-        tensorZeroData(dQHead), tensorZeroData(dKHead), tensorZeroData(dVHead);
-
-        singleHeadAttentionBackwardCache(q, k, v, cache->probabilities[h], dHeadOut, dQHead, dKHead, dVHead, modelConfig->dk);
-        tensorSliceBackward(dQ, dQHead, colStart), tensorSliceBackward(dK, dKHead, colStart), tensorSliceBackward(dV, dVHead, colStart);
-
-        tensorFree(cache->probabilities[h]);
-        cache->probabilities[h] = NULL;
-
-        tensorFree(q), tensorFree(k), tensorFree(v), tensorFree(dHeadOut);
-        tensorFree(dQHead), tensorFree(dKHead), tensorFree(dVHead);
-    }
+    HeadsBackwardJob headsJob = { Q, K, V, dConcatenatedHeads, dQ, dK, dV, cache, modelConfig };
+    if ((long)Q->rows * Q->rows < SMALL_HEADS) headsBackward(&headsJob, 0, modelConfig->heads);
+    else threadPoolRun(headsBackward, &headsJob, modelConfig->heads);
 
     multiplyBackwardB(input, layer->W_Q, dQ), multiplyBackwardAData(input, layer->W_Q, dQ, dInput);
     multiplyBackwardB(input, layer->W_K, dK), multiplyBackwardAData(input, layer->W_K, dK, dInput);

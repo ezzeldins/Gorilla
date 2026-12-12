@@ -7,6 +7,7 @@
 #endif
 #include "tensor.h"
 #include "motherMatrix.h"
+#include "threadPool.h"
 
 #define TENSOR_HEADER_SIZE (((sizeof(Tensor) + MOTHER_ALIGNMENT - 1) / MOTHER_ALIGNMENT) * MOTHER_ALIGNMENT)
 
@@ -72,17 +73,15 @@ Tensor *addBias (Tensor *matrix, Tensor *bias) {
     return result;
 }
 
-Tensor *multiply (Tensor *matrix1, Tensor *matrix2) {
-	if (matrix1->cols != matrix2->rows) {
-		printf("To multiply two matrices, matrix1->cols has to equal matrix2->rows\n");
-		return NULL;
-	}
+typedef struct { Tensor *matrix1, *matrix2, *matrixDot; } MultiplyJob;
 
-	Tensor *matrixDot = tensorCreate(matrix1->rows, matrix2->cols);
-	for (int i = 0; i < matrixDot->rows * matrixDot->cols; i++) matrixDot->data[i] = 0.0f;
+#define TILE 32
 
-	const int TILE = 32;
-	for (int ii = 0; ii < matrix1->rows; ii += TILE) {
+static void multiplyRows (void *context, int start, int end) { // start, end = tiles of 32 rows
+	MultiplyJob *job = context;
+	Tensor *matrix1 = job->matrix1, *matrix2 = job->matrix2, *matrixDot = job->matrixDot;
+
+	for (int ii = start * TILE; ii < matrix1->rows && ii < end * TILE; ii += TILE) {
 		for (int kk = 0; kk < matrix1->cols; kk += TILE) {
 			for (int jj = 0; jj < matrix2->cols; jj += TILE) {
 
@@ -144,6 +143,21 @@ Tensor *multiply (Tensor *matrix1, Tensor *matrix2) {
 			}
 		}
 	}
+}
+
+Tensor *multiply (Tensor *matrix1, Tensor *matrix2) {
+	if (matrix1->cols != matrix2->rows) {
+		printf("To multiply two matrices, matrix1->cols has to equal matrix2->rows\n");
+		return NULL;
+	}
+
+	Tensor *matrixDot = tensorCreate(matrix1->rows, matrix2->cols);
+	for (int i = 0; i < matrixDot->rows * matrixDot->cols; i++) matrixDot->data[i] = 0.0f;
+
+	MultiplyJob job = { matrix1, matrix2, matrixDot };
+	int tiles = (matrix1->rows + TILE - 1) / TILE;
+	if ((long)matrix1->rows * matrix1->cols * matrix2->cols < SMALL_WORK) multiplyRows(&job, 0, tiles);
+	else threadPoolRun(multiplyRows, &job, tiles);
 
 	return matrixDot;
 }
@@ -190,10 +204,13 @@ static inline float32x4_t expNeon (float32x4_t x) {
 }
 #endif
 
-Tensor *softmax (Tensor *matrix) {
-	Tensor *activated = tensorCreate(matrix->rows, matrix->cols);
-	
-	for (int i = 0; i < matrix->rows; i++) {
+typedef struct { Tensor *matrix, *activated; } SoftmaxJob;
+
+static void softmaxRows (void *context, int start, int end) {
+	SoftmaxJob *job = context;
+	Tensor *matrix = job->matrix, *activated = job->activated;
+
+	for (int i = start; i < end; i++) {
 #if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
 		float maxVal = matrix->data[i * matrix->cols];
 		float32x4_t vmax = vdupq_n_f32(maxVal);
@@ -243,7 +260,15 @@ Tensor *softmax (Tensor *matrix) {
 			activated->data[i * activated->cols + j] = exp(matrix->data[i * matrix->cols + j] - maxVal) / dominator;
 #endif
 	}
-	
+}
+
+Tensor *softmax (Tensor *matrix) {
+	Tensor *activated = tensorCreate(matrix->rows, matrix->cols);
+	SoftmaxJob job = { matrix, activated };
+
+	if ((long)matrix->rows * matrix->cols < SMALL_WORK) softmaxRows(&job, 0, matrix->rows);
+	else threadPoolRun(softmaxRows, &job, matrix->rows);
+
 	return activated;
 }
 

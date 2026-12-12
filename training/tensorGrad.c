@@ -4,6 +4,9 @@
 #include <arm_neon.h>
 #endif
 #include "tensorGrad.h"
+#include "threadPool.h"
+
+#define TILE 32
 
 void leakyReluBackward (Tensor *A, Tensor *dC, float alpha) {
     if (A->rows != dC->rows || A->cols != dC->cols) {
@@ -148,6 +151,26 @@ void layerNormBackward (Tensor *x, Tensor *dy) {
     }
 }
 
+typedef struct { Tensor *scores, *A, *dA; } SoftmaxBackwardJob;
+
+static void softmaxBackwardRows (void *context, int start, int end) {
+    SoftmaxBackwardJob *job = context;
+    Tensor *scores = job->scores, *A = job->A, *dA = job->dA;
+
+    for (int i = start; i < end; i++) {
+        int offset = i * A->cols;
+
+        float dot = 0.0f;
+        for (int j = 0; j < A->cols; j++)
+            dot += A->data[offset + j] * dA->data[offset + j];
+
+        for (int j = 0; j < A->cols; j++) {
+            float a = A->data[offset + j], da = dA->data[offset + j];
+            scores->grad[offset + j] += a * (da - dot);
+        }
+    }
+}
+
 void softmaxBackward (Tensor *scores, Tensor *A, Tensor *dA) {
     if (!scores || !A || !dA) return;
 
@@ -162,24 +185,20 @@ void softmaxBackward (Tensor *scores, Tensor *A, Tensor *dA) {
     if (!scores->grad) tensorRequiresGrad(scores);
 
 
-    for (int i = 0; i <  A->rows; i++) {
-        int offset = i * A->cols;
-
-        float dot = 0.0f;
-        for (int j = 0; j < A->cols; j++)
-            dot += A->data[offset + j] * dA->data[offset + j];
-
-        for (int j = 0; j < A->cols; j++) {
-            float a = A->data[offset + j], da = dA->data[offset + j];
-            scores->grad[offset + j] += a * (da - dot);
-        }
-    }
+    SoftmaxBackwardJob job = { scores, A, dA };
+    if ((long)A->rows * A->cols < SMALL_WORK) softmaxBackwardRows(&job, 0, A->rows);
+    else threadPoolRun(softmaxBackwardRows, &job, A->rows);
 }
 
 
-static void matmulBackwardATile (Tensor *A, Tensor *B, Tensor *dC, float *dest) {
-    const int TILE = 32;
-    for (int ii = 0; ii < A->rows; ii += TILE) {
+typedef struct { Tensor *A, *B, *dC; float *dest; } MatmulJob;
+
+static void backwardARows (void *context, int start, int end) { // start, end = tiles of 32 rows of dA
+    MatmulJob *job = context;
+    Tensor *A = job->A, *B = job->B, *dC = job->dC;
+    float *dest = job->dest;
+
+    for (int ii = start * TILE; ii < A->rows && ii < end * TILE; ii += TILE) {
         for (int jj = 0; jj < A->cols; jj += TILE) {
             for (int kk = 0; kk < dC->cols; kk += TILE) {
 
@@ -284,6 +303,13 @@ static void matmulBackwardATile (Tensor *A, Tensor *B, Tensor *dC, float *dest) 
     }
 }
 
+static void matmulBackwardATile (Tensor *A, Tensor *B, Tensor *dC, float *dest) {
+    MatmulJob job = { A, B, dC, dest };
+    int tiles = (A->rows + TILE - 1) / TILE;
+    if ((long)A->rows * A->cols * dC->cols < SMALL_WORK) backwardARows(&job, 0, tiles);
+    else threadPoolRun(backwardARows, &job, tiles);
+}
+
 void multiplyBackwardA (Tensor *A, Tensor *B, Tensor *dC) {
     if (A->rows != dC->rows || B->cols != dC->cols || A->cols != B->rows) {
         printf("multiplyBackwardA: shape mismatch (A: %dx%d, B: %dx%d, dC: %dx%d)\n",
@@ -306,19 +332,16 @@ void multiplyBackwardAData (Tensor *A, Tensor *B, Tensor *dC, Tensor *dA) {
     matmulBackwardATile(A, B, dC, dA->data);
 }
 
-void multiplyBackwardB (Tensor *A, Tensor *B, Tensor *dC) {
-    if (A->rows != dC->rows || B->cols != dC->cols || A->cols != B->rows) {
-        printf("multiplyBackwardB: shape mismatch (A: %dx%d, B: %dx%d, dC: %dx%d)\n",
-               A->rows, A->cols, B->rows, B->cols, dC->rows, dC->cols);
-        return;
-    }
+static void backwardBTiles (void *context, int start, int end) { // start, end = 32x32 tiles of dB
+    MatmulJob *job = context;
+    Tensor *A = job->A, *B = job->B, *dC = job->dC;
+    int colTiles = (B->cols + TILE - 1) / TILE;
 
-    if (!B->grad) tensorRequiresGrad(B);
-
-    const int TILE = 32;
     for (int ii = 0; ii < A->rows; ii += TILE) {
         for (int kk = 0; kk < A->cols; kk += TILE) {
             for (int jj = 0; jj < B->cols; jj += TILE) {
+                int tile = (kk / TILE) * colTiles + jj / TILE;
+                if (tile < start || tile >= end) continue; // not my tile
 
                 int iEnd = (ii + TILE < A->rows) ? ii + TILE : A->rows;
                 int kEnd = (kk + TILE < A->cols) ? kk + TILE : A->cols;
@@ -378,6 +401,21 @@ void multiplyBackwardB (Tensor *A, Tensor *B, Tensor *dC) {
             }
         }
     }
+}
+
+void multiplyBackwardB (Tensor *A, Tensor *B, Tensor *dC) {
+    if (A->rows != dC->rows || B->cols != dC->cols || A->cols != B->rows) {
+        printf("multiplyBackwardB: shape mismatch (A: %dx%d, B: %dx%d, dC: %dx%d)\n",
+               A->rows, A->cols, B->rows, B->cols, dC->rows, dC->cols);
+        return;
+    }
+
+    if (!B->grad) tensorRequiresGrad(B);
+
+    MatmulJob job = { A, B, dC, B->grad };
+    int tiles = ((A->cols + TILE - 1) / TILE) * ((B->cols + TILE - 1) / TILE);
+    if ((long)A->rows * A->cols * dC->cols < SMALL_WORK) backwardBTiles(&job, 0, tiles);
+    else threadPoolRun(backwardBTiles, &job, tiles);
 }
 
 void addBiasBackward (Tensor *bias, Tensor *upstream) {

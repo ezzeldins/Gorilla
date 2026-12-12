@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <pthread.h>
 #include "motherMatrix.h"
 
 /*
@@ -102,7 +103,9 @@ void motherMatrixFree (void) {
     memset(&mother, 0, sizeof(mother));
 }
 
-void *motherMatrixBorrow (size_t bytes) {
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; // many threads can borrow at the same time
+
+static void *borrow (size_t bytes) {
     if (!mother.base) {
         printf("motherMatrix: %zu bytes borrowed before motherMatrixCreate\n", bytes);
         return NULL;
@@ -150,7 +153,7 @@ void *motherMatrixBorrow (size_t bytes) {
     return (char *)best + HEADER_SIZE;
 }
 
-void motherMatrixReturn (void *memory) {
+static void giveBack (void *memory) {
     if (!memory) return;
 
     Block *block = (Block *)((char *)memory - HEADER_SIZE);
@@ -179,6 +182,19 @@ void motherMatrixReturn (void *memory) {
     if (after) after->previousSize = block->size;
 
     freeListPush(block);
+}
+
+void *motherMatrixBorrow (size_t bytes) {
+    pthread_mutex_lock(&lock);
+    void *memory = borrow(bytes);
+    pthread_mutex_unlock(&lock);
+    return memory;
+}
+
+void motherMatrixReturn (void *memory) {
+    pthread_mutex_lock(&lock);
+    giveBack(memory);
+    pthread_mutex_unlock(&lock);
 }
 
 size_t motherMatrixCapacity (void) {

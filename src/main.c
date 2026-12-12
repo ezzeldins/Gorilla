@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include "tensor.h"
 #include "motherMatrix.h"
+#include "threadPool.h"
 #include "../tests/tests.h"
 
 int main(void) {
@@ -12,6 +13,7 @@ int main(void) {
     backwardTest();
 
     motherMatrixReport();
+    threadPoolFree();
     motherMatrixFree();
     return 0;
 }

@@ -7,6 +7,8 @@ jobs:
   # the NEON code is not compiled here (so this job tests the scalar path)
   build:
     runs-on: ubuntu-latest
+    env:
+      GORILLA_THREADS: 4 # test the threads too
     steps:
       - uses: actions/checkout@v4
 
@@ -35,13 +37,15 @@ jobs:
 
       - name: Sanitizers (ASan + UBSan)
         run: |
-          gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer \
+          gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -pthread \
               -Iinclude -Itraining -Itests src/*.c training/*.c tests/*.c -o guerrilla-sanitized -lm
           ./guerrilla-sanitized > /dev/null
 
   # Apple Silicon: the NEON code runs here
   neon:
     runs-on: macos-15
+    env:
+      GORILLA_THREADS: 4 # test the threads too
     steps:
       - uses: actions/checkout@v4
 
@@ -75,6 +79,6 @@ jobs:
 
       - name: Sanitizers (ASan + UBSan)
         run: |
-          cc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer \
+          cc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -pthread \
               -Iinclude -Itraining -Itests src/*.c training/*.c tests/*.c -o guerrilla-sanitized -lm
           ./guerrilla-sanitized > /dev/null

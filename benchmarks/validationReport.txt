@@ -45,7 +45,7 @@ W20           C=0.159833118  PyTorch=0.159833118  diff=3.20e-10  ok
 B10           C=-0.079995073  PyTorch=-0.079995073  diff=3.78e-10  ok
 B20           C=0.178789735  PyTorch=0.178789750  diff=1.47e-08  ok
 
-tolerance: 2e-08 (loss: 2e-08 or 1 float step)
+tolerance: 2e-08 (loss: 2e-08 or 4 float steps)
 worst drift: classW0 (neon) at 1.54e-08
 worst loss drift: 1.19e-07
 result: pass

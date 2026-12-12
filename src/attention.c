@@ -3,6 +3,7 @@
 #include "tensor.h"
 #include "attention.h"
 #include "motherMatrix.h"
+#include "threadPool.h"
 
 ModelConfig modelConfig = {
     .seqLen = SEQ_LEN,
@@ -46,11 +47,15 @@ Tensor **multiHeadAttention (Tensor *query, Tensor *key, Tensor *value, ModelCon
     return multiHeadAttentionCache(query, key, value, modelConfig, NULL);
 }
 
-Tensor **multiHeadAttentionCache (Tensor *query, Tensor *key, Tensor *value, ModelConfig *modelConfig, Tensor **probabilities) {
-    Tensor **heads = motherMatrixBorrow(sizeof(Tensor*) * modelConfig->heads);
+typedef struct { Tensor *query, *key, *value, **heads, **probabilities; ModelConfig *modelConfig; } HeadsJob;
+
+static void headsForward (void *context, int start, int end) { // each head writes only its own slot
+    HeadsJob *job = context;
+    Tensor *query = job->query, *key = job->key, *value = job->value, **heads = job->heads, **probabilities = job->probabilities;
+    ModelConfig *modelConfig = job->modelConfig;
     int dHead = modelConfig->dModel / modelConfig->heads;
 
-    for (int h = 0; h < modelConfig->heads; h++) {
+    for (int h = start; h < end; h++) {
         int colStart = h * dHead, colEnd = colStart + dHead;
         Tensor *q = tensorSlice(query, colStart, colEnd);
         Tensor *k = tensorSlice(key, colStart, colEnd);
@@ -58,6 +63,14 @@ Tensor **multiHeadAttentionCache (Tensor *query, Tensor *key, Tensor *value, Mod
         heads[h] = attention(q, k, v, modelConfig->dk, probabilities ? &probabilities[h] : NULL);
         tensorFree(q); tensorFree(k); tensorFree(v);
     }
+}
+
+Tensor **multiHeadAttentionCache (Tensor *query, Tensor *key, Tensor *value, ModelConfig *modelConfig, Tensor **probabilities) {
+    Tensor **heads = motherMatrixBorrow(sizeof(Tensor*) * modelConfig->heads);
+    HeadsJob job = { query, key, value, heads, probabilities, modelConfig };
+
+    if ((long)query->rows * query->rows < SMALL_HEADS) headsForward(&job, 0, modelConfig->heads);
+    else threadPoolRun(headsForward, &job, modelConfig->heads);
 
     return heads;
 }
