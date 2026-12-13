@@ -49,7 +49,7 @@ Tensor **multiHeadAttention (Tensor *query, Tensor *key, Tensor *value, ModelCon
 
 typedef struct { Tensor *query, *key, *value, **heads, **probabilities; ModelConfig *modelConfig; } HeadsJob;
 
-static void headsForward (void *context, int start, int end) { // each head writes only its own slot
+static void headsForward (void *context, int start, int end) {
     HeadsJob *job = context;
     Tensor *query = job->query, *key = job->key, *value = job->value, **heads = job->heads, **probabilities = job->probabilities;
     ModelConfig *modelConfig = job->modelConfig;

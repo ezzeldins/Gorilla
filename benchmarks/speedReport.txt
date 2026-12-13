@@ -1,13 +1,12 @@
 Training Step Speed Benchmark (3 trials, 10 iterations per trial, 1 thread, then 4)
 Config: d_model=64, seq_len=1024, layers=6, heads=8
 
-C Guerrilla:  2.5117 sec avg  (251169.73 us/step)
-C Scalar:     7.8902 sec avg  (789018.57 us/step)  [3.14x NEON speedup]
-PyTorch CPU:  1.1750 sec avg  (117498.67 us/step)
+C Guerrilla:  2.4389 sec avg  (243887.53 us/step)
+PyTorch CPU:  1.1381 sec avg  (113811.12 us/step)
 
 Winner: PyTorch CPU (2.14x faster than C Guerrilla)
 
 4 threads (fast cores)
-C Guerrilla:  0.9145 sec avg  (91448.03 us/step)  [2.75x vs 1 thread]
-PyTorch CPU:  0.6862 sec avg  (68616.50 us/step)  [1.71x vs 1 thread]
-Winner: PyTorch CPU (1.33x faster than C Guerrilla)
+C Guerrilla:  0.9018 sec avg  (90182.07 us/step)  [2.70x vs 1 thread]
+PyTorch CPU:  0.6928 sec avg  (69275.92 us/step)  [1.64x vs 1 thread]
+Winner: PyTorch CPU (1.30x faster than C Guerrilla)
