@@ -12,7 +12,7 @@
     the main thread does part 0 too, so 4 threads = main + 3 more.
 */
 
-#define MAX_THREADS 16
+#define MAX_THREADS 4
 
 static pthread_t threads[MAX_THREADS];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -105,11 +105,8 @@ void threadPoolRun (ThreadJob job, void *context, int total) {
     }
 
     pthread_mutex_lock(&lock);
-    currentJob = job;
-    currentContext = context;
-    currentTotal = total;
-    pending = count - 1;
-    generation++;
+    currentJob = job, currentContext = context, currentTotal = total;
+    pending = count - 1, generation++;
     pthread_cond_broadcast(&wake);
     pthread_mutex_unlock(&lock);
 
