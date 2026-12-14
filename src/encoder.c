@@ -30,6 +30,17 @@ Transformer *transformerCreate (ModelConfig *modelConfig) {
     transformer->classW = tensorCreate(modelConfig->dModel, transformer->classes);
     transformer->classB = tensorCreate(1, transformer->classes);
 
+    int complete = transformer->classW && transformer->classB;
+    for (int i = 0; i < modelConfig->layers; i++) {
+        EncoderLayer *layer = &transformer->layers[i];
+        complete = complete && layer->W_Q && layer->W_K && layer->W_V && layer->W_O && layer->W1 && layer->W2 && layer->B1 && layer->B2;
+    }
+
+    if (!complete) {
+        transformerFree(transformer, modelConfig);
+        return NULL;
+    }
+
     return transformer;
 }
 
@@ -80,15 +91,30 @@ Tensor *encoderLayerForward (Tensor *input, EncoderLayer *layer, ModelConfig *mo
     return output;
 }
 
+static int cacheComplete (EncoderLayerCache *cache, ModelConfig *modelConfig) {
+    if (!cache->probabilities) return 0;
+    for (int h = 0; h < modelConfig->heads; h++)
+        if (!cache->probabilities[h]) return 0;
+
+    return cache->Q && cache->K && cache->V && cache->concatenatedHeads && cache->firstResidualConnection &&
+           cache->x && cache->hidden && cache->leakyHidden && cache->secondResidualConnection;
+}
+
 Tensor *encoderLayerForwardCache (Tensor *input, EncoderLayer *layer, ModelConfig *modelConfig, EncoderLayerCache *cache) {
     cache->Q = multiply(input, layer->W_Q), cache->K = multiply(input, layer->W_K), cache->V = multiply(input, layer->W_V);
 
     cache->probabilities = motherMatrixBorrow(sizeof(Tensor*) * modelConfig->heads);
-    Tensor **heads = multiHeadAttentionCache(cache->Q, cache->K, cache->V, modelConfig, cache->probabilities);
+    Tensor **heads = NULL;
+    if (cache->probabilities) {
+        for (int h = 0; h < modelConfig->heads; h++) cache->probabilities[h] = NULL;
+        heads = multiHeadAttentionCache(cache->Q, cache->K, cache->V, modelConfig, cache->probabilities);
+    }
 
     cache->concatenatedHeads = tensorConcat(heads, modelConfig);
-    for (int h = 0; h < modelConfig->heads; h++) tensorFree(heads[h]);
-    motherMatrixReturn(heads);
+    if (heads) {
+        for (int h = 0; h < modelConfig->heads; h++) tensorFree(heads[h]);
+        motherMatrixReturn(heads);
+    }
 
     Tensor *attentionOut = multiply(cache->concatenatedHeads, layer->W_O);
     cache->firstResidualConnection = add(input, attentionOut);
@@ -108,7 +134,14 @@ Tensor *encoderLayerForwardCache (Tensor *input, EncoderLayer *layer, ModelConfi
     cache->secondResidualConnection = add(cache->x, ffnOut);
     tensorFree(ffnOut);
 
-    return layerNormalization(cache->secondResidualConnection);
+    Tensor *output = layerNormalization(cache->secondResidualConnection);
+    if (!output || !cacheComplete(cache, modelConfig)) {
+        tensorFree(output);
+        encoderLayerCacheFree(cache, modelConfig);
+        return NULL;
+    }
+
+    return output;
 }
 
 void encoderLayerCacheFree (EncoderLayerCache *cache, ModelConfig *modelConfig) {
@@ -131,10 +164,13 @@ void encoderLayerCacheFree (EncoderLayerCache *cache, ModelConfig *modelConfig) 
 
 
 Tensor *encoderStack (Tensor *input, Transformer *transformer, int numLayers, ModelConfig *modelConfig) {
+    if (!input || !transformer) return NULL;
+
     Tensor *current = input;
     for (int i = 0; i < numLayers; i++) {
         Tensor *next = encoderLayerForward(current, &transformer->layers[i], modelConfig);
         if (i) tensorFree(current);
+        if (!next) return NULL;
         current = next;
     }
     
@@ -146,6 +182,7 @@ Tensor *meanPool (Tensor *input) {
     if (!input) return NULL;
 
     Tensor *output = tensorCreate(1, input->cols);
+    if (!output) return NULL;
 
     for (int j = 0; j < input->cols; j++) {
         float tempSum = 0.0f;

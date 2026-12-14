@@ -7,6 +7,7 @@ static AdamState adamStateCreate (Tensor *tensor) {
     AdamState state;
     state.m = tensorCreate(tensor->rows, tensor->cols);
     state.v = tensorCreate(tensor->rows, tensor->cols);
+    if (!state.m || !state.v) return state; // adamCreate sees the NULL
 
     int totalSize = tensor->rows * tensor->cols;
     for (int i = 0; i < totalSize; i++)
@@ -95,6 +96,19 @@ AdamOptimizer *adamCreate (Transformer *transformer, ModelConfig *modelConfig, f
 
     optimizer->classW = adamStateCreate(transformer->classW);
     optimizer->classB = adamStateCreate(transformer->classB);
+
+    // one missing state = that weight would never train, so no optimizer (adamFree skips the NULL ones)
+    int complete = optimizer->classW.m && optimizer->classW.v && optimizer->classB.m && optimizer->classB.v;
+    for (int i = 0; i < modelConfig->layers; i++) {
+        AdamLayerState *layer = &optimizer->layers[i];
+        AdamState *states[] = { &layer->W_Q, &layer->W_K, &layer->W_V, &layer->W_O, &layer->W1, &layer->W2, &layer->B1, &layer->B2 };
+        for (int j = 0; j < 8; j++) complete = complete && states[j]->m && states[j]->v;
+    }
+
+    if (!complete) {
+        adamFree(optimizer, modelConfig);
+        return NULL;
+    }
 
     return optimizer;
 }

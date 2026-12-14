@@ -14,8 +14,17 @@ ModelConfig modelConfig = {
 };
 
 Tensor* tensorSlice (Tensor *tensor, int colStart, int colEnd) {
+    if (!tensor) return NULL;
+
+    if (colStart < 0 || colEnd < colStart || colEnd > tensor->cols) {
+        printf("tensorSlice: columns %d to %d don't fit %d columns\n", colStart, colEnd, tensor->cols);
+        tensorErrorRaise();
+        return NULL;
+    }
+
     int numCols = colEnd - colStart;
     Tensor *slice = tensorCreate(tensor->rows, numCols);
+    if (!slice) return NULL;
 
     for (int i = 0; i < tensor->rows; i++) {
         for (int j = colStart; j < colEnd; j++) {
@@ -25,6 +34,7 @@ Tensor* tensorSlice (Tensor *tensor, int colStart, int colEnd) {
     return slice;
 }
 
+// every op gives a NULL for NULL, so a failure anywhere gives a NULL head (+ a NULL probability)
 static Tensor *attention (Tensor *query, Tensor *key, Tensor *value, int dk, Tensor **probability) {
     Tensor *kt = transpose(key);
     Tensor *E = multiply(query, kt);
@@ -65,8 +75,18 @@ static void headsForward (void *context, int start, int end) {
     }
 }
 
+// NULL = no memory for the heads list, a single head can still be NULL: check them, or let tensorConcat do it
 Tensor **multiHeadAttentionCache (Tensor *query, Tensor *key, Tensor *value, ModelConfig *modelConfig, Tensor **probabilities) {
+    if (!query || !key || !value) return NULL;
+
     Tensor **heads = motherMatrixBorrow(sizeof(Tensor*) * modelConfig->heads);
+    if (!heads) return NULL;
+
+    for (int h = 0; h < modelConfig->heads; h++) {
+        heads[h] = NULL;
+        if (probabilities) probabilities[h] = NULL;
+    }
+
     HeadsJob job = { query, key, value, heads, probabilities, modelConfig };
 
     if ((long)query->rows * query->rows < SMALL_HEADS) headsForward(&job, 0, modelConfig->heads);
@@ -77,18 +97,24 @@ Tensor **multiHeadAttentionCache (Tensor *query, Tensor *key, Tensor *value, Mod
 
 
 Tensor *tensorConcat (Tensor **heads, ModelConfig *modelConfig) {
-    if (!heads[0]) {
-        return NULL;
+    if (!heads) return NULL;
+
+    // one missing head = the result is wrong, so no result
+    for (int h = 0; h < modelConfig->heads; h++) {
+        if (!heads[h]) return NULL;
+
+        if (heads[h]->rows != heads[0]->rows || heads[h]->cols != heads[0]->cols) {
+            printf("tensorConcat: head %d is %d x %d, head 1 is %d x %d\n",
+                   h + 1, heads[h]->rows, heads[h]->cols, heads[0]->rows, heads[0]->cols);
+            tensorErrorRaise();
+            return NULL;
+        }
     }
-    
+
     Tensor *result = tensorCreate(heads[0]->rows, heads[0]->cols * modelConfig->heads);
+    if (!result) return NULL;
 
     for (int h = 0; h < modelConfig->heads; h++) {
-        if (!heads[h]) {
-            printf("WARNING: head number %d is a NULL, the program will continue and skip concatenating it\n", h + 1);
-            continue;
-        }
-
         int hCols = heads[h]->cols;
         for (int i = 0; i < result->rows; i++)
 		    for (int j = 0; j < hCols; j++)

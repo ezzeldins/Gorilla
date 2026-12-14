@@ -3,9 +3,15 @@
 #include "lossFunctions.h"
 
 float crossEntropyLoss (Tensor *probs, int trueClass) {
-    if (!probs || trueClass < 0 || trueClass >= probs->cols) {
-        printf("crossEntropyLoss: bad class index %d for %d classes\n", trueClass, probs ? probs->cols : 0);
-        return 0.0f;
+    if (!probs) {
+        tensorErrorRaise();
+        return NAN;
+    }
+
+    if (trueClass < 0 || trueClass >= probs->cols) {
+        printf("crossEntropyLoss: bad class index %d for %d classes\n", trueClass, probs->cols);
+        tensorErrorRaise();
+        return NAN;
     }
 
     float loss = 0.0f;
@@ -19,19 +25,22 @@ float crossEntropyLoss (Tensor *probs, int trueClass) {
 }
 
 void crossEntropyBackward (Tensor *dLogits, Tensor *probs, int trueClass) {
-    if (!dLogits || !probs) return;
+    if (!dLogits || !probs) {
+        tensorErrorRaise();
+        return;
+    }
 
     if (dLogits->rows != probs->rows || dLogits->cols != probs->cols) {
         printf("crossEntropyBackward: shape mismatch (dLogits: %dx%d, probs: %dx%d)\n",
             dLogits->rows, dLogits->cols, probs->rows, probs->cols);
-
+        tensorErrorRaise();
         return;
     }
 
     if (trueClass < 0 || trueClass >= probs->cols) {
         printf("crossEntropyBackward: bad class index %d for %d classes\n",
                trueClass, probs->cols);
-
+        tensorErrorRaise();
         return;
     }
 

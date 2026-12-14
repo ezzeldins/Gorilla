@@ -157,6 +157,8 @@ At 4 threads Guerrilla is within 1.33x of PyTorch CPU on the same training step.
 
 ### 6. Validation & CI
 
+- **C test suite** (`./guerrilla`, no Python needed): 120 checks, exits 1 if any fails. Known values for every op, matmul and softmax against a plain reference (odd sizes, thread pool on), attention against a slow reference, a finite-difference gradient check of the whole model, and a failure test that makes every memory borrow of a training step fail one by one.
+- **Errors never crash**: an op that fails (no memory, bad shapes, NULL input) returns NULL, and NULL goes through the next ops as NULL. `tensorErrors()` counts every failure; a training step that saw one returns `NAN` and does not touch the weights or the optimizer.
 - **Gate A** (`make validate`): one SGD step on three shapes (tiny, NEON-aligned, odd sizes) against PyTorch on identical weights. Tolerance 2e-8; worst parameter drift 1.54e-8.
 - **Gate B** (`make validate-drift`): 200 Adam steps at full scale. Tolerance 1e-4; worst loss drift 2.27e-5.
 - **CI** (GitHub Actions): Ubuntu x86 (scalar path) and macOS Apple Silicon (NEON path), both with `GORILLA_THREADS=4`, running the C tests, both gates, and an ASan + UBSan build.

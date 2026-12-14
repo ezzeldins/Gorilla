@@ -9,14 +9,20 @@
 #define TILE 32
 
 void leakyReluBackward (Tensor *A, Tensor *dC, float alpha) {
+    if (!A || !dC) {
+        tensorErrorRaise();
+        return;
+    }
+
     if (A->rows != dC->rows || A->cols != dC->cols) {
         printf("leakyReluBackward: shape mismatch (A: %dx%d, dC: %dx%d)\n",
                A->rows, A->cols, dC->rows, dC->cols);
-
+        tensorErrorRaise();
         return;
     }
 
     if (!A->grad) tensorRequiresGrad(A);
+    if (!A->grad) return;
 
     for (int i = 0; i < A->rows; i++) {
 #if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
@@ -43,8 +49,19 @@ void leakyReluBackward (Tensor *A, Tensor *dC, float alpha) {
 }
 
 void layerNormBackward (Tensor *x, Tensor *dy) {
-    if (!x || !dy) return;
+    if (!x || !dy) {
+        tensorErrorRaise();
+        return;
+    }
+
+    if (x->rows != dy->rows || x->cols != dy->cols) {
+        printf("layerNormBackward: shape mismatch (x: %dx%d, dy: %dx%d)\n", x->rows, x->cols, dy->rows, dy->cols);
+        tensorErrorRaise();
+        return;
+    }
+
     if (!x->grad) tensorRequiresGrad(x);
+    if (!x->grad) return;
 
     for (int i = 0; i < x->rows; i++) {
 #if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
@@ -172,17 +189,21 @@ static void softmaxBackwardRows (void *context, int start, int end) {
 }
 
 void softmaxBackward (Tensor *scores, Tensor *A, Tensor *dA) {
-    if (!scores || !A || !dA) return;
+    if (!scores || !A || !dA) {
+        tensorErrorRaise();
+        return;
+    }
 
     if (scores->rows != A->rows || scores->cols != A->cols ||
         A->rows != dA->rows || A->cols != dA->cols) {
         printf("softmaxBackward: shape mismatch (scores: %dx%d, A: %dx%d, dA: %dx%d)\n",
                scores->rows, scores->cols, A->rows, A->cols, dA->rows, dA->cols);
-
+        tensorErrorRaise();
         return;
     }
-    
+
     if (!scores->grad) tensorRequiresGrad(scores);
+    if (!scores->grad) return;
 
 
     SoftmaxBackwardJob job = { scores, A, dA };
@@ -311,21 +332,34 @@ static void matmulBackwardATile (Tensor *A, Tensor *B, Tensor *dC, float *dest) 
 }
 
 void multiplyBackwardA (Tensor *A, Tensor *B, Tensor *dC) {
+    if (!A || !B || !dC) {
+        tensorErrorRaise();
+        return;
+    }
+
     if (A->rows != dC->rows || B->cols != dC->cols || A->cols != B->rows) {
         printf("multiplyBackwardA: shape mismatch (A: %dx%d, B: %dx%d, dC: %dx%d)\n",
                A->rows, A->cols, B->rows, B->cols, dC->rows, dC->cols);
+        tensorErrorRaise();
         return;
     }
 
     if (!A->grad) tensorRequiresGrad(A);
+    if (!A->grad) return;
     matmulBackwardATile(A, B, dC, A->grad);
 }
 
 void multiplyBackwardAData (Tensor *A, Tensor *B, Tensor *dC, Tensor *dA) {
+    if (!A || !B || !dC || !dA) {
+        tensorErrorRaise();
+        return;
+    }
+
     if (A->rows != dC->rows || B->cols != dC->cols || A->cols != B->rows ||
         A->rows != dA->rows || A->cols != dA->cols) {
         printf("multiplyBackwardAData: shape mismatch (A: %dx%d, B: %dx%d, dC: %dx%d, dA: %dx%d)\n",
                A->rows, A->cols, B->rows, B->cols, dC->rows, dC->cols, dA->rows, dA->cols);
+        tensorErrorRaise();
         return;
     }
 
@@ -404,13 +438,20 @@ static void backwardBTiles (void *context, int start, int end) { // start, end =
 }
 
 void multiplyBackwardB (Tensor *A, Tensor *B, Tensor *dC) {
+    if (!A || !B || !dC) {
+        tensorErrorRaise();
+        return;
+    }
+
     if (A->rows != dC->rows || B->cols != dC->cols || A->cols != B->rows) {
         printf("multiplyBackwardB: shape mismatch (A: %dx%d, B: %dx%d, dC: %dx%d)\n",
                A->rows, A->cols, B->rows, B->cols, dC->rows, dC->cols);
+        tensorErrorRaise();
         return;
     }
 
     if (!B->grad) tensorRequiresGrad(B);
+    if (!B->grad) return;
 
     MatmulJob job = { A, B, dC, B->grad };
     int tiles = ((A->cols + TILE - 1) / TILE) * ((B->cols + TILE - 1) / TILE);
@@ -419,13 +460,20 @@ void multiplyBackwardB (Tensor *A, Tensor *B, Tensor *dC) {
 }
 
 void addBiasBackward (Tensor *bias, Tensor *upstream) {
+    if (!bias || !upstream) {
+        tensorErrorRaise();
+        return;
+    }
+
     if (bias->rows != 1 || bias->cols != upstream->cols) {
         printf("addBiasBackward: shape mismatch (bias: %dx%d, upstream: %dx%d)\n",
                bias->rows, bias->cols, upstream->rows, upstream->cols);
+        tensorErrorRaise();
         return;
     }
 
     if (!bias->grad) tensorRequiresGrad(bias);
+    if (!bias->grad) return;
 
     for (int i = 0; i < upstream->rows; i++)
         for (int j = 0; j < upstream->cols; j++)
