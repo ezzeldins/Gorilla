@@ -7,6 +7,7 @@ static AdamState adamStateCreate (Tensor *tensor) {
     AdamState state;
     state.m = tensorCreate(tensor->rows, tensor->cols);
     state.v = tensorCreate(tensor->rows, tensor->cols);
+    if (!state.m || !state.v) return state;
 
     int totalSize = tensor->rows * tensor->cols;
     for (int i = 0; i < totalSize; i++)
@@ -76,6 +77,7 @@ AdamOptimizer *adamCreate (Transformer *transformer, ModelConfig *modelConfig, f
         return NULL;
     }
 
+    long failures = motherMatrixFailures();
     optimizer->learningRate = learningRate;
     optimizer->beta1 = 0.9f;
     optimizer->beta2 = 0.999f;
@@ -95,6 +97,11 @@ AdamOptimizer *adamCreate (Transformer *transformer, ModelConfig *modelConfig, f
 
     optimizer->classW = adamStateCreate(transformer->classW);
     optimizer->classB = adamStateCreate(transformer->classB);
+
+    if (motherMatrixFailures() != failures) {
+        adamFree(optimizer, modelConfig);
+        return NULL;
+    }
 
     return optimizer;
 }

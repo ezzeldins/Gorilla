@@ -8,12 +8,15 @@
 #include "threadPool.h"
 
 static void tensorZeroData (Tensor *tensor) {
+    if (!tensor) return;
     int totalSize = tensor->rows * tensor->cols;
     for (int i = 0; i < totalSize; i++) tensor->data[i] = 0.0f;
 }
 
 static Tensor *tensorCopyData (Tensor *tensor) {
+    if (!tensor) return NULL;
     Tensor *copy = tensorCreate(tensor->rows, tensor->cols);
+    if (!copy) return NULL;
 
     int totalSize = tensor->rows * tensor->cols;
     for (int i = 0; i < totalSize; i++)
@@ -22,17 +25,8 @@ static Tensor *tensorCopyData (Tensor *tensor) {
     return copy;
 }
 
-static Tensor *tensorCopyGrad (Tensor *tensor) {
-    Tensor *copy = tensorCreate(tensor->rows, tensor->cols);
-
-    int totalSize = tensor->rows * tensor->cols;
-    for (int i = 0; i < totalSize; i++)
-        copy->data[i] = tensor->grad ? tensor->grad[i] : 0.0f;
-
-    return copy;
-}
-
 static void tensorSliceBackward (Tensor *tensor, Tensor *sliceGrad, int colStart) {
+    if (!tensor || !sliceGrad) return;
     for (int i = 0; i < sliceGrad->rows; i++)
         for (int j = 0; j < sliceGrad->cols; j++)
             tensor->data[i * tensor->cols + colStart + j] += sliceGrad->data[i * sliceGrad->cols + j];
@@ -44,7 +38,9 @@ void classificationHeadBackward (Tensor *pooled, Tensor *classW, Tensor *classB,
 }
 
 Tensor *meanPoolBackward (Tensor *input, Tensor *dPooled) {
+    if (!input || !dPooled) return NULL;
     Tensor *dInput = tensorCreate(input->rows, input->cols);
+    if (!dInput) return NULL;
     tensorZeroData(dInput);
 
     for (int i = 0; i < input->rows; i++)
@@ -79,7 +75,7 @@ static void headsBackward (void *context, int start, int end) { // each head wri
 
         Tensor *q = tensorSlice(Q, colStart, colEnd), *k = tensorSlice(K, colStart, colEnd), *v = tensorSlice(V, colStart, colEnd);
         Tensor *dHeadOut = tensorSlice(dConcatenatedHeads, colStart, colEnd);
-        Tensor *dQHead = tensorCreate(q->rows, q->cols), *dKHead = tensorCreate(k->rows, k->cols), *dVHead = tensorCreate(v->rows, v->cols);
+        Tensor *dQHead = tensorCreate(Q->rows, dHead), *dKHead = tensorCreate(K->rows, dHead), *dVHead = tensorCreate(V->rows, dHead);
         tensorZeroData(dQHead), tensorZeroData(dKHead), tensorZeroData(dVHead);
 
         singleHeadAttentionBackwardCache(q, k, v, cache->probabilities[h], dHeadOut, dQHead, dKHead, dVHead, modelConfig->dk);
@@ -95,6 +91,7 @@ static void headsBackward (void *context, int start, int end) { // each head wri
 
 // fast way: the forward pass already saved everything in the cache
 Tensor *encoderLayerBackwardCache (Tensor *input, EncoderLayer *layer, EncoderLayerCache *cache, Tensor *dOutput, ModelConfig *modelConfig) {
+    if (!cache->Q) return NULL; // a failed forward left the cache empty
     Tensor *Q = cache->Q, *K = cache->K, *V = cache->V, *concatenatedHeads = cache->concatenatedHeads;
     Tensor *firstResidualConnection = cache->firstResidualConnection, *x = cache->x;
     Tensor *hidden = cache->hidden, *leakyHidden = cache->leakyHidden;

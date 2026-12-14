@@ -13,6 +13,7 @@ Transformer *transformerCreate (ModelConfig *modelConfig) {
         return NULL;
     }
 
+    long failures = motherMatrixFailures();
     int dFF = modelConfig->dModel * 4;
     for (int i = 0; i < modelConfig->layers; i++) {
         transformer->layers[i].W_Q = tensorCreate(modelConfig->dModel, modelConfig->dModel);
@@ -29,6 +30,11 @@ Transformer *transformerCreate (ModelConfig *modelConfig) {
     transformer->classes = 2;
     transformer->classW = tensorCreate(modelConfig->dModel, transformer->classes);
     transformer->classB = tensorCreate(1, transformer->classes);
+
+    if (motherMatrixFailures() != failures) {
+        transformerFree(transformer, modelConfig);
+        return NULL;
+    }
 
     return transformer;
 }
@@ -84,10 +90,14 @@ Tensor *encoderLayerForwardCache (Tensor *input, EncoderLayer *layer, ModelConfi
     cache->Q = multiply(input, layer->W_Q), cache->K = multiply(input, layer->W_K), cache->V = multiply(input, layer->W_V);
 
     cache->probabilities = motherMatrixBorrow(sizeof(Tensor*) * modelConfig->heads);
-    Tensor **heads = multiHeadAttentionCache(cache->Q, cache->K, cache->V, modelConfig, cache->probabilities);
+    Tensor **heads = NULL;
+    if (cache->probabilities) {
+        for (int h = 0; h < modelConfig->heads; h++) cache->probabilities[h] = NULL;
+        heads = multiHeadAttentionCache(cache->Q, cache->K, cache->V, modelConfig, cache->probabilities);
+    }
 
     cache->concatenatedHeads = tensorConcat(heads, modelConfig);
-    for (int h = 0; h < modelConfig->heads; h++) tensorFree(heads[h]);
+    for (int h = 0; heads && h < modelConfig->heads; h++) tensorFree(heads[h]);
     motherMatrixReturn(heads);
 
     Tensor *attentionOut = multiply(cache->concatenatedHeads, layer->W_O);
@@ -108,7 +118,10 @@ Tensor *encoderLayerForwardCache (Tensor *input, EncoderLayer *layer, ModelConfi
     cache->secondResidualConnection = add(cache->x, ffnOut);
     tensorFree(ffnOut);
 
-    return layerNormalization(cache->secondResidualConnection);
+    // every cached tensor feeds the output, so a NULL output is the only sign of a failure: then the cache is emptied
+    Tensor *output = layerNormalization(cache->secondResidualConnection);
+    if (!output) encoderLayerCacheFree(cache, modelConfig);
+    return output;
 }
 
 void encoderLayerCacheFree (EncoderLayerCache *cache, ModelConfig *modelConfig) {
@@ -146,6 +159,7 @@ Tensor *meanPool (Tensor *input) {
     if (!input) return NULL;
 
     Tensor *output = tensorCreate(1, input->cols);
+    if (!output) return NULL;
 
     for (int j = 0; j < input->cols; j++) {
         float tempSum = 0.0f;

@@ -3,9 +3,10 @@
 #include "lossFunctions.h"
 
 float crossEntropyLoss (Tensor *probs, int trueClass) {
-    if (!probs || trueClass < 0 || trueClass >= probs->cols) {
-        printf("crossEntropyLoss: bad class index %d for %d classes\n", trueClass, probs ? probs->cols : 0);
-        return 0.0f;
+    if (!probs) return NAN;
+    if (trueClass < 0 || trueClass >= probs->cols) {
+        printf("crossEntropyLoss: bad class index %d for %d classes\n", trueClass, probs->cols);
+        return NAN;
     }
 
     float loss = 0.0f;

@@ -1,57 +1,43 @@
-#include <stdio.h>
-#include <stdlib.h>
-
 #include "tensor.h"
 #include "encoder.h"
 #include "tests.h"
 
 extern ModelConfig modelConfig;
 
-void encoderTest(void) {
-    Tensor *input = tensorCreate(3, modelConfig.dModel);
-    randomDataFill(input);
-
+void encoderTest (void) {
+    int T = 7;
+    Tensor *input = tensorCreate(T, modelConfig.dModel);
     Transformer *transformer = transformerCreate(&modelConfig);
-    if (!transformer) {
-        printf("Error: Transformer allocation failed.\n");
-        tensorFree(input);
-        return;
-    }
-
-    for (int i = 0; i < modelConfig.layers; i++) {
-        randomDataFill(transformer->layers[i].W_Q), randomDataFill(transformer->layers[i].W_K);
-        randomDataFill(transformer->layers[i].W_V), randomDataFill(transformer->layers[i].W_O);
-        randomDataFill(transformer->layers[i].W1), randomDataFill(transformer->layers[i].W2);
-        randomDataFill(transformer->layers[i].B1), randomDataFill(transformer->layers[i].B2);
-
-
-        tensorRequiresGrad(transformer->layers[i].W_Q), tensorRequiresGrad(transformer->layers[i].W_K);
-        tensorRequiresGrad(transformer->layers[i].W_V), tensorRequiresGrad(transformer->layers[i].W_O);
-        tensorRequiresGrad(transformer->layers[i].W1), tensorRequiresGrad(transformer->layers[i].W2);
-        tensorRequiresGrad(transformer->layers[i].B1), tensorRequiresGrad(transformer->layers[i].B2);
-    }
-
-    tensorRequiresGrad(transformer->classW), tensorRequiresGrad(transformer->classB);
-
-    for (int i = 0; i < transformer->classW->rows * transformer->classW->cols; i++)
-        transformer->classW->data[i] = ((float)rand() / (float)RAND_MAX) * 0.1f;
-    for (int i = 0; i < transformer->classB->cols; i++)
-        transformer->classB->data[i] = 0.0f;
+    randomFill(input, 0.1f), randomModel(transformer, &modelConfig, 0.1f);
 
     Tensor *output = encoderStack(input, transformer, modelConfig.layers, &modelConfig);
-    printf("Encoder Dimensions:\n");
-    tensorPrint(output);
+    CHECK(output->rows == T && output->cols == modelConfig.dModel);
 
-    printf("Pooled:\n");
-    Tensor *pooled = meanPool(output);
-    tensorPrint(pooled);
+    float worstMean = 0.0f, worstVariance = 0.0f;
+    for (int i = 0; i < T; i++) {
+        double mean = 0.0, variance = 0.0;
+        for (int j = 0; j < output->cols; j++) mean += output->data[i * output->cols + j] / output->cols;
+        for (int j = 0; j < output->cols; j++) variance += pow(output->data[i * output->cols + j] - mean, 2) / output->cols;
+        worstMean = worse(worstMean, fabs(mean)), worstVariance = worse(worstVariance, fabs(variance - 1.0));
+    }
+    CHECK(worstMean < 1e-5f && worstVariance < 1e-3f);
 
-    printf("Classes:\n");
-    Tensor *probs = classificationHead(pooled, transformer->classW, transformer->classB);
-    tensorPrint(probs);
+    Tensor *again = encoderStack(input, transformer, modelConfig.layers, &modelConfig);
+    CHECK(maxDifference(output, again) == 0.0f);
 
+    EncoderLayerCache cache;
+    Tensor *plain = encoderLayerForward(input, &transformer->layers[0], &modelConfig);
+    Tensor *cached = encoderLayerForwardCache(input, &transformer->layers[0], &modelConfig, &cache);
+    CHECK(maxDifference(plain, cached) == 0.0f);
+    encoderLayerCacheFree(&cache, &modelConfig);
 
-    tensorFree(pooled), tensorFree(probs);
-    tensorFree(input), tensorFree(output);
+    Tensor *pooled = meanPool(output), *probs = classificationHead(pooled, transformer->classW, transformer->classB);
+    double column0 = 0.0;
+    for (int i = 0; i < T; i++) column0 += output->data[i * output->cols] / T;
+    CHECK_NEAR(pooled->data[0], column0, 1e-6);
+    CHECK_NEAR(probs->data[0] + probs->data[1], 1.0, 1e-6);
+
+    Tensor *all[] = { input, output, again, plain, cached, pooled, probs };
+    for (int i = 0; i < 7; i++) tensorFree(all[i]);
     transformerFree(transformer, &modelConfig);
 }

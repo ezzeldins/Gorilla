@@ -29,6 +29,12 @@ void tensorFree (Tensor *matrix) {
 	motherMatrixReturn(matrix);
 }
 
+// a new tensor with the same shape. NULL in = NULL out, 
+// so a failed op makes every op after it fail too
+static Tensor *like (Tensor *matrix) {
+	return matrix ? tensorCreate(matrix->rows, matrix->cols) : NULL;
+}
+
 void fill (Tensor *matrix, float *weights, int totalSize) {
 	int totalCapacity = matrix->rows * matrix->cols;
 
@@ -44,12 +50,14 @@ void fill (Tensor *matrix, float *weights, int totalSize) {
 
 
 Tensor *add (Tensor *matrix1, Tensor *matrix2) {
+	if (!matrix1 || !matrix2) return NULL;
 	if (matrix1->rows != matrix2->rows || matrix1->cols != matrix2->cols) {
 		printf("To add two matrices, they must have the exact same dimensions\n");
 		return NULL;
 	}
 
-	Tensor *MatrixSum = tensorCreate(matrix1->rows, matrix1->cols);
+	Tensor *MatrixSum = like(matrix1);
+	if (!MatrixSum) return NULL;
 
 	for (int i = 0; i < matrix1->rows; i++)
 		for (int j = 0; j < matrix1->cols; j++)
@@ -59,12 +67,14 @@ Tensor *add (Tensor *matrix1, Tensor *matrix2) {
 }
 
 Tensor *addBias (Tensor *matrix, Tensor *bias) {
+    if (!matrix || !bias) return NULL;
     if (bias->rows != 1 || matrix->cols != bias->cols) {
         printf("Bias must be shape (1, %d) to match matrix columns !\n", matrix->cols);
         return NULL;
     }
 
-    Tensor *result = tensorCreate(matrix->rows, matrix->cols);
+    Tensor *result = like(matrix);
+    if (!result) return NULL;
 
     for (int i = 0; i < matrix->rows; i++) 
         for (int j = 0; j < matrix->cols; j++)
@@ -146,12 +156,14 @@ static void multiplyRows (void *context, int start, int end) { // start, end = t
 }
 
 Tensor *multiply (Tensor *matrix1, Tensor *matrix2) {
+	if (!matrix1 || !matrix2) return NULL;
 	if (matrix1->cols != matrix2->rows) {
 		printf("To multiply two matrices, matrix1->cols has to equal matrix2->rows\n");
 		return NULL;
 	}
 
 	Tensor *matrixDot = tensorCreate(matrix1->rows, matrix2->cols);
+	if (!matrixDot) return NULL;
 	for (int i = 0; i < matrixDot->rows * matrixDot->cols; i++) matrixDot->data[i] = 0.0f;
 
 	MultiplyJob job = { matrix1, matrix2, matrixDot };
@@ -163,7 +175,9 @@ Tensor *multiply (Tensor *matrix1, Tensor *matrix2) {
 }
 
 Tensor *transpose (Tensor *matrix) {
+	if (!matrix) return NULL;
 	Tensor *transposed = tensorCreate(matrix->cols, matrix->rows);
+	if (!transposed) return NULL;
 
 	for (int i = 0; i < transposed->cols; i++)
 		for (int j = 0; j < transposed->rows; j++)
@@ -173,7 +187,8 @@ Tensor *transpose (Tensor *matrix) {
 }
 
 Tensor *scale (Tensor *matrix, float scale) {
-	Tensor *scaled = tensorCreate(matrix->rows, matrix->cols);
+	Tensor *scaled = like(matrix);
+	if (!scaled) return NULL;
 	
 	for (int i = 0; i < matrix->rows; i++)
 		for (int j = 0; j < matrix->cols; j++)
@@ -263,7 +278,8 @@ static void softmaxRows (void *context, int start, int end) {
 }
 
 Tensor *softmax (Tensor *matrix) {
-	Tensor *activated = tensorCreate(matrix->rows, matrix->cols);
+	Tensor *activated = like(matrix);
+	if (!activated) return NULL;
 	SoftmaxJob job = { matrix, activated };
 
 	if ((long)matrix->rows * matrix->cols < SMALL_WORK) softmaxRows(&job, 0, matrix->rows);
@@ -273,7 +289,8 @@ Tensor *softmax (Tensor *matrix) {
 }
 
 Tensor *leakyRelu (Tensor *matrix, float alpha) {
-	Tensor *activated = tensorCreate(matrix->rows, matrix->cols);
+	Tensor *activated = like(matrix);
+	if (!activated) return NULL;
 
 	for (int i = 0; i < matrix->rows; i++) {
 #if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
@@ -302,7 +319,8 @@ Tensor *leakyRelu (Tensor *matrix, float alpha) {
 }
 
 Tensor *layerNormalization (Tensor *matrix) {
-	Tensor *normalized = tensorCreate(matrix->rows, matrix->cols);
+	Tensor *normalized = like(matrix);
+	if (!normalized) return NULL;
 
 	for (int i = 0; i < matrix->rows; i++) {
     	float mean = 0, variance = 0;

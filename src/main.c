@@ -11,9 +11,15 @@ int main(void) {
     attentionTest();
     encoderTest();
     backwardTest();
+    failureTest();
+
+    // every test gave back all its memory
+    CHECK(motherMatrixLive() == 0); 
 
     motherMatrixReport();
     threadPoolFree();
     motherMatrixFree();
-    return 0;
+
+    printf("%d checks, %d failed\n", checksRun, checksFailed);
+    return checksFailed ? 1 : 0;
 }

@@ -37,7 +37,7 @@ jobs:
 
       - name: Sanitizers (ASan + UBSan)
         run: |
-          gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -pthread \
+          gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -pthread -DMOTHER_MATRIX_FAULTS \
               -Iinclude -Itraining -Itests src/*.c training/*.c tests/*.c -o guerrilla-sanitized -lm
           ./guerrilla-sanitized > /dev/null
 
@@ -79,6 +79,6 @@ jobs:
 
       - name: Sanitizers (ASan + UBSan)
         run: |
-          cc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -pthread \
+          cc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -pthread -DMOTHER_MATRIX_FAULTS \
               -Iinclude -Itraining -Itests src/*.c training/*.c tests/*.c -o guerrilla-sanitized -lm
           ./guerrilla-sanitized > /dev/null

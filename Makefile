@@ -3,7 +3,7 @@ SRC_DIR = src
 TRAINING_DIR = training
 TEST_DIR = tests
 
-CFLAGS = $(shell cat .buildflags) -Iinclude -I$(TRAINING_DIR) -I$(TEST_DIR)
+CFLAGS = $(shell cat .buildflags) -DMOTHER_MATRIX_FAULTS -Iinclude -I$(TRAINING_DIR) -I$(TEST_DIR)
 LIBS = -lm
 
 SRCS = $(wildcard $(SRC_DIR)/*.c) \

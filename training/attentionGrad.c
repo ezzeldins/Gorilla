@@ -14,6 +14,8 @@ void singleHeadAttentionBackward (Tensor *Q, Tensor *K, Tensor *V, Tensor *dScor
 }
 
 void singleHeadAttentionBackwardCache (Tensor *Q, Tensor *K, Tensor *V, Tensor *softed, Tensor *dScores, Tensor *dQ, Tensor *dK, Tensor *dV, int d_k) {
+    if (!Q || !K || !V || !softed) return;
+
     // 1. K^T is needed again, DW it's small
     Tensor *Kt = transpose(K);
     float scale_factor = 1.0f / sqrt(d_k);
@@ -25,16 +27,12 @@ void singleHeadAttentionBackwardCache (Tensor *Q, Tensor *K, Tensor *V, Tensor *
             dV->data[i] += V->grad[i];
     }
 
-    Tensor *dSofted = tensorCreate(softed->rows, softed->cols);
     multiplyBackwardA(softed, V, dScores);
-    for (int i = 0; i < softed->rows * softed->cols; i++)
-        dSofted->data[i] = softed->grad[i];
+    Tensor *dSofted = tensorCopyGrad(softed);
 
     Tensor *scaledScores = tensorCreate(softed->rows, softed->cols); // only holds the gradient, its data is never read
-    Tensor *dScaled = tensorCreate(scaledScores->rows, scaledScores->cols);
     softmaxBackward(scaledScores, softed, dSofted);
-    for (int i = 0; i < dScaled->rows * dScaled->cols; i++)
-        dScaled->data[i] = scaledScores->grad[i];
+    Tensor *dScaled = tensorCopyGrad(scaledScores);
 
     Tensor *dUnscaled = scale(dScaled, scale_factor);
 
@@ -45,7 +43,7 @@ void singleHeadAttentionBackwardCache (Tensor *Q, Tensor *K, Tensor *V, Tensor *
             dQ->data[i] += Q->grad[i];
     }
 
-    if (dK && Kt->grad) {
+    if (dK && Kt && Kt->grad) {
         for (int i = 0; i < dK->rows; i++)
             for (int j = 0; j < dK->cols; j++)
                 dK->data[i * dK->cols + j] += Kt->grad[j * Kt->cols + i];

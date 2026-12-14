@@ -29,6 +29,7 @@ typedef struct {
     size_t peak;
     long borrows;
     long returns;
+    long failures;
     Block *freeList;
 } MotherMatrix;
 
@@ -105,11 +106,23 @@ void motherMatrixFree (void) {
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; // many threads can borrow at the same time
 
+#ifdef MOTHER_MATRIX_FAULTS
+static long failAfter; // tests: the borrow number failAfter from now gets NULL
+
+void motherMatrixFailAfter (long borrows) {
+    failAfter = borrows;
+}
+#endif
+
 static void *borrow (size_t bytes) {
     if (!mother.base) {
         printf("motherMatrix: %zu bytes borrowed before motherMatrixCreate\n", bytes);
         return NULL;
     }
+
+#ifdef MOTHER_MATRIX_FAULTS
+    if (failAfter && --failAfter == 0) return mother.failures++, NULL;
+#endif
 
     size_t needed = HEADER_SIZE + alignUp(bytes ? bytes : 1);
 
@@ -125,6 +138,7 @@ static void *borrow (size_t bytes) {
     if (!best) {
         printf("motherMatrix: out of memory, asked %zu bytes with %zu live of %zu (peak %zu)\n",
                bytes, mother.live, mother.capacity, mother.peak);
+        mother.failures++;
         return NULL;
     }
 
@@ -207,6 +221,10 @@ size_t motherMatrixLive (void) {
 
 size_t motherMatrixPeak (void) {
     return mother.peak;
+}
+
+long motherMatrixFailures (void) {
+    return mother.failures;
 }
 
 void motherMatrixReport (void) {

@@ -1,15 +1,24 @@
+#include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include "trainLoop.h"
+#include "tensorGrad.h"
 #include "lossFunctions.h"
 #include "encoderGrad.h"
 #include "motherMatrix.h"
 
 static float trainForwardBackward (Transformer *transformer, Tensor *input, int trueClass, ModelConfig *modelConfig) {
+    if (trueClass < 0 || trueClass >= transformer->classes) {
+        printf("train: bad class index %d for %d classes\n", trueClass, transformer->classes);
+        return NAN;
+    }
+
+    long failures = motherMatrixFailures();
     Tensor **layerInputs = motherMatrixBorrow(sizeof(Tensor*) * (modelConfig->layers + 1));
     EncoderLayerCache *caches = motherMatrixBorrow(sizeof(EncoderLayerCache) * modelConfig->layers);
     if (!layerInputs || !caches) {
         motherMatrixReturn(layerInputs), motherMatrixReturn(caches);
-        return 0.0f;
+        return NAN;
     }
 
     layerInputs[0] = input;
@@ -20,13 +29,11 @@ static float trainForwardBackward (Transformer *transformer, Tensor *input, int 
     Tensor *probs = classificationHead(pooled, transformer->classW, transformer->classB);
     float loss = crossEntropyLoss(probs, trueClass);
 
-    Tensor *dLogits = tensorCreate(probs->rows, probs->cols);
+    Tensor *dLogits = probs ? tensorCreate(probs->rows, probs->cols) : NULL;
     crossEntropyBackward(dLogits, probs, trueClass);
     classificationHeadBackward(pooled, transformer->classW, transformer->classB, dLogits);
 
-    Tensor *dPooled = tensorCreate(pooled->rows, pooled->cols);
-    for (int i = 0; i < pooled->rows * pooled->cols; i++)
-        dPooled->data[i] = pooled->grad ? pooled->grad[i] : 0.0f;
+    Tensor *dPooled = tensorCopyGrad(pooled);
 
     Tensor *dEncoderOutput = meanPoolBackward(layerInputs[modelConfig->layers], dPooled);
     Tensor *dInput = encoderStackBackwardCache(layerInputs, caches, transformer, modelConfig->layers, dEncoderOutput, modelConfig);
@@ -38,13 +45,13 @@ static float trainForwardBackward (Transformer *transformer, Tensor *input, int 
         tensorFree(layerInputs[i]);
     motherMatrixReturn(layerInputs), motherMatrixReturn(caches);
 
-    return loss;
+    return motherMatrixFailures() == failures ? loss : NAN;
 }
 
 float trainSgd (Transformer *transformer, Tensor *input, int trueClass, ModelConfig *modelConfig, float learningRate) {
     zeroTransformerGrad(transformer, modelConfig);
     float loss = trainForwardBackward(transformer, input, trueClass, modelConfig);
-    sgdTransformer(transformer, modelConfig, learningRate);
+    if (!isnan(loss)) sgdTransformer(transformer, modelConfig, learningRate);
     
     return loss;
 }
@@ -52,7 +59,7 @@ float trainSgd (Transformer *transformer, Tensor *input, int trueClass, ModelCon
 float trainAdam (Transformer *transformer, Tensor *input, int trueClass, ModelConfig *modelConfig, AdamOptimizer *optimizer) {
     zeroTransformerGrad(transformer, modelConfig);
     float loss = trainForwardBackward(transformer, input, trueClass, modelConfig);
-    adamTransformer(transformer, modelConfig, optimizer);
+    if (!isnan(loss)) adamTransformer(transformer, modelConfig, optimizer);
 
     return loss;
 }
