@@ -18,7 +18,6 @@ Tensor* tensorSlice (Tensor *tensor, int colStart, int colEnd) {
 
     if (colStart < 0 || colEnd < colStart || colEnd > tensor->cols) {
         printf("tensorSlice: columns %d to %d don't fit %d columns\n", colStart, colEnd, tensor->cols);
-        tensorErrorRaise();
         return NULL;
     }
 
@@ -76,6 +75,7 @@ static void headsForward (void *context, int start, int end) {
 }
 
 Tensor **multiHeadAttentionCache (Tensor *query, Tensor *key, Tensor *value, ModelConfig *modelConfig, Tensor **probabilities) {
+    if (!query || !key || !value) return NULL;
     Tensor **heads = motherMatrixBorrow(sizeof(Tensor*) * modelConfig->heads);
     if (!heads) return NULL;
 
@@ -103,7 +103,6 @@ Tensor *tensorConcat (Tensor **heads, ModelConfig *modelConfig) {
         if (heads[h]->rows != heads[0]->rows || heads[h]->cols != heads[0]->cols) {
             printf("tensorConcat: head %d is %d x %d, head 1 is %d x %d\n",
                    h + 1, heads[h]->rows, heads[h]->cols, heads[0]->rows, heads[0]->cols);
-            tensorErrorRaise();
             return NULL;
         }
     }
