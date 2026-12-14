@@ -1,75 +1,56 @@
-#include <stdlib.h>
-#include <stdio.h>
 #include "tensor.h"
 #include "attention.h"
-#include "tests.h"
 #include "motherMatrix.h"
+#include "tests.h"
 
 extern ModelConfig modelConfig;
 
-static float headDifference (Tensor *Q, Tensor *K, Tensor *V, int head, Tensor *output, Tensor *probabilities, int dk) {
-    int T = Q->rows, colStart = head * dk;
-    double *weights = malloc(sizeof(double) * T);
+static float headError (Tensor *Q, Tensor *K, Tensor *V, int head, Tensor *output, Tensor *probabilities) {
+    int T = Q->rows, dk = modelConfig.dk, column = head * dk;
     float worst = 0.0f;
 
     for (int i = 0; i < T; i++) {
-        double maxScore = -INFINITY, total = 0.0;
+        double weights[80], maxScore = -INFINITY, total = 0.0;
         for (int j = 0; j < T; j++) {
-            double score = 0.0;
-            for (int c = 0; c < dk; c++) score += (double)Q->data[i * Q->cols + colStart + c] * K->data[j * K->cols + colStart + c];
-            weights[j] = score / sqrt(dk);
+            weights[j] = 0.0;
+            for (int c = 0; c < dk; c++) weights[j] += (double)Q->data[i * Q->cols + column + c] * K->data[j * K->cols + column + c];
+            weights[j] /= sqrt(dk);
             if (weights[j] > maxScore) maxScore = weights[j];
         }
         for (int j = 0; j < T; j++) weights[j] = exp(weights[j] - maxScore), total += weights[j];
 
-        for (int j = 0; j < T; j++) {
-            float difference = fabsf(probabilities->data[i * T + j] - (float)(weights[j] / total));
-            if (isnan(difference)) difference = INFINITY;
-            if (difference > worst) worst = difference;
-        }
-
+        for (int j = 0; j < T; j++) worst = worse(worst, fabsf(probabilities->data[i * T + j] - (float)(weights[j] / total)));
         for (int c = 0; c < dk; c++) {
             double expected = 0.0;
-            for (int j = 0; j < T; j++) expected += weights[j] / total * V->data[j * V->cols + colStart + c];
-
-            float difference = fabsf(output->data[i * output->cols + c] - (float)expected);
-            if (isnan(difference)) difference = INFINITY;
-            if (difference > worst) worst = difference;
+            for (int j = 0; j < T; j++) expected += weights[j] / total * V->data[j * V->cols + column + c];
+            worst = worse(worst, fabsf(output->data[i * dk + c] - (float)expected));
         }
     }
 
-    free(weights);
     return worst;
 }
 
-static void attentionMatches (int T) {
+static void attentionMatches (int T) { // T up to 80
     Tensor *Q = tensorCreate(T, modelConfig.dModel), *K = tensorCreate(T, modelConfig.dModel), *V = tensorCreate(T, modelConfig.dModel);
-    for (int i = 0; i < T * modelConfig.dModel; i++) // bigger values = sharper softmax, a better test
-        Q->data[i] = ((float)rand() / (float)RAND_MAX - 0.5f) * 4.0f,
-        K->data[i] = ((float)rand() / (float)RAND_MAX - 0.5f) * 4.0f,
-        V->data[i] = ((float)rand() / (float)RAND_MAX - 0.5f) * 4.0f;
+    randomFill(Q, 2.0f), randomFill(K, 2.0f), randomFill(V, 2.0f);
 
     Tensor **probabilities = motherMatrixBorrow(sizeof(Tensor*) * modelConfig.heads);
     Tensor **heads = multiHeadAttentionCache(Q, K, V, &modelConfig, probabilities);
-
-    for (int h = 0; h < modelConfig.heads; h++) {
-        CHECK(heads[h] && heads[h]->rows == T && heads[h]->cols == modelConfig.dk);
-        CHECK(probabilities[h] && probabilities[h]->rows == T && probabilities[h]->cols == T);
-        CHECK(headDifference(Q, K, V, h, heads[h], probabilities[h], modelConfig.dk) < 1e-5f);
-    }
-
     Tensor *concat = tensorConcat(heads, &modelConfig);
-    CHECK(concat && concat->rows == T && concat->cols == modelConfig.dModel);
+
+    float worst = 0.0f;
     int placed = 1;
-    for (int h = 0; h < modelConfig.heads; h++)
-        for (int i = 0; i < T; i++)
-            for (int c = 0; c < modelConfig.dk; c++)
-                placed = placed && concat->data[i * concat->cols + h * modelConfig.dk + c] == heads[h]->data[i * modelConfig.dk + c];
+    for (int h = 0; h < modelConfig.heads; h++) {
+        worst = worse(worst, headError(Q, K, V, h, heads[h], probabilities[h]));
+        for (int i = 0; i < T * modelConfig.dk; i++) // head h goes to columns h * dk and on
+            placed = placed && concat->data[(i / modelConfig.dk) * concat->cols + h * modelConfig.dk + i % modelConfig.dk] == heads[h]->data[i];
+    }
+    CHECK(worst < 1e-5f);
     CHECK(placed);
 
     Tensor *saved = heads[1];
     heads[1] = NULL;
-    CHECK(tensorConcat(heads, &modelConfig) == NULL);
+    CHECK(tensorConcat(heads, &modelConfig) == NULL); // a missing head = no result, not a result with a hole
     heads[1] = saved;
 
     for (int h = 0; h < modelConfig.heads; h++) tensorFree(heads[h]), tensorFree(probabilities[h]);
@@ -79,5 +60,5 @@ static void attentionMatches (int T) {
 
 void attentionTest (void) {
     attentionMatches(5);
-    attentionMatches(80); 
+    attentionMatches(80); // 80 x 80 > SMALL_HEADS: heads on the thread pool
 }

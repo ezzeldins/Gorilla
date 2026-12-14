@@ -2,7 +2,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include <pthread.h>
 #if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
 #include <arm_neon.h>
 #endif
@@ -12,29 +11,7 @@
 
 #define TENSOR_HEADER_SIZE (((sizeof(Tensor) + MOTHER_ALIGNMENT - 1) / MOTHER_ALIGNMENT) * MOTHER_ALIGNMENT)
 
-static long errors = 0;
-static pthread_mutex_t errorsLock = PTHREAD_MUTEX_INITIALIZER; // worker threads can fail too
-
-void tensorErrorRaise (void) {
-	pthread_mutex_lock(&errorsLock);
-	errors++;
-	pthread_mutex_unlock(&errorsLock);
-}
-
-long tensorErrors (void) {
-	pthread_mutex_lock(&errorsLock);
-	long count = errors;
-	pthread_mutex_unlock(&errorsLock);
-	return count + motherMatrixFailures();
-}
-
 Tensor *tensorCreate (int rows, int cols) {
-	if (rows < 0 || cols < 0) {
-		printf("tensorCreate: bad shape %d x %d\n", rows, cols);
-		tensorErrorRaise();
-		return NULL;
-	}
-
 	Tensor *newMatrix = motherMatrixBorrow(TENSOR_HEADER_SIZE + (size_t)rows * cols * sizeof(float));
 	if (newMatrix == NULL) return NULL;
 
@@ -52,17 +29,17 @@ void tensorFree (Tensor *matrix) {
 	motherMatrixReturn(matrix);
 }
 
-void fill (Tensor *matrix, float *weights, int totalSize) {
-	if (!matrix || !weights) {
-		tensorErrorRaise();
-		return;
-	}
+// a new tensor with the same shape. NULL in = NULL out, 
+// so a failed op makes every op after it fail too
+static Tensor *like (Tensor *matrix) {
+	return matrix ? tensorCreate(matrix->rows, matrix->cols) : NULL;
+}
 
+void fill (Tensor *matrix, float *weights, int totalSize) {
 	int totalCapacity = matrix->rows * matrix->cols;
 
 	if (totalCapacity != totalSize) {
 		printf("the total size of weights doesn't fit the matrix capacity\n");
-		tensorErrorRaise();
 		return;
 	}
 
@@ -74,14 +51,12 @@ void fill (Tensor *matrix, float *weights, int totalSize) {
 
 Tensor *add (Tensor *matrix1, Tensor *matrix2) {
 	if (!matrix1 || !matrix2) return NULL;
-
 	if (matrix1->rows != matrix2->rows || matrix1->cols != matrix2->cols) {
 		printf("To add two matrices, they must have the exact same dimensions\n");
-		tensorErrorRaise();
 		return NULL;
 	}
 
-	Tensor *MatrixSum = tensorCreate(matrix1->rows, matrix1->cols);
+	Tensor *MatrixSum = like(matrix1);
 	if (!MatrixSum) return NULL;
 
 	for (int i = 0; i < matrix1->rows; i++)
@@ -93,14 +68,12 @@ Tensor *add (Tensor *matrix1, Tensor *matrix2) {
 
 Tensor *addBias (Tensor *matrix, Tensor *bias) {
     if (!matrix || !bias) return NULL;
-
     if (bias->rows != 1 || matrix->cols != bias->cols) {
         printf("Bias must be shape (1, %d) to match matrix columns !\n", matrix->cols);
-        tensorErrorRaise();
         return NULL;
     }
 
-    Tensor *result = tensorCreate(matrix->rows, matrix->cols);
+    Tensor *result = like(matrix);
     if (!result) return NULL;
 
     for (int i = 0; i < matrix->rows; i++) 
@@ -184,10 +157,8 @@ static void multiplyRows (void *context, int start, int end) { // start, end = t
 
 Tensor *multiply (Tensor *matrix1, Tensor *matrix2) {
 	if (!matrix1 || !matrix2) return NULL;
-
 	if (matrix1->cols != matrix2->rows) {
 		printf("To multiply two matrices, matrix1->cols has to equal matrix2->rows\n");
-		tensorErrorRaise();
 		return NULL;
 	}
 
@@ -205,7 +176,6 @@ Tensor *multiply (Tensor *matrix1, Tensor *matrix2) {
 
 Tensor *transpose (Tensor *matrix) {
 	if (!matrix) return NULL;
-
 	Tensor *transposed = tensorCreate(matrix->cols, matrix->rows);
 	if (!transposed) return NULL;
 
@@ -217,9 +187,7 @@ Tensor *transpose (Tensor *matrix) {
 }
 
 Tensor *scale (Tensor *matrix, float scale) {
-	if (!matrix) return NULL;
-
-	Tensor *scaled = tensorCreate(matrix->rows, matrix->cols);
+	Tensor *scaled = like(matrix);
 	if (!scaled) return NULL;
 	
 	for (int i = 0; i < matrix->rows; i++)
@@ -310,9 +278,7 @@ static void softmaxRows (void *context, int start, int end) {
 }
 
 Tensor *softmax (Tensor *matrix) {
-	if (!matrix) return NULL;
-
-	Tensor *activated = tensorCreate(matrix->rows, matrix->cols);
+	Tensor *activated = like(matrix);
 	if (!activated) return NULL;
 	SoftmaxJob job = { matrix, activated };
 
@@ -323,9 +289,7 @@ Tensor *softmax (Tensor *matrix) {
 }
 
 Tensor *leakyRelu (Tensor *matrix, float alpha) {
-	if (!matrix) return NULL;
-
-	Tensor *activated = tensorCreate(matrix->rows, matrix->cols);
+	Tensor *activated = like(matrix);
 	if (!activated) return NULL;
 
 	for (int i = 0; i < matrix->rows; i++) {
@@ -355,9 +319,7 @@ Tensor *leakyRelu (Tensor *matrix, float alpha) {
 }
 
 Tensor *layerNormalization (Tensor *matrix) {
-	if (!matrix) return NULL;
-
-	Tensor *normalized = tensorCreate(matrix->rows, matrix->cols);
+	Tensor *normalized = like(matrix);
 	if (!normalized) return NULL;
 
 	for (int i = 0; i < matrix->rows; i++) {
@@ -381,11 +343,6 @@ Tensor *layerNormalization (Tensor *matrix) {
 }
 	
 void tensorPrint (Tensor *matrix) {
-	if (!matrix) {
-		printf("Matrix: NULL\n");
-		return;
-	}
-
 	printf("Matrix Dimensions: %d x %d\n", matrix->rows, matrix->cols);
 	for (int i = 0; i < matrix->rows; i++) {
 		for (int j = 0; j < matrix->cols; j++)
@@ -395,13 +352,9 @@ void tensorPrint (Tensor *matrix) {
 }
 
 void tensorRequiresGrad (Tensor *tensor) {
-	if (!tensor) {
-		tensorErrorRaise();
-		return;
-	}
 	if (tensor->grad) return;
 
 	size_t gradSize = (size_t)tensor->rows * tensor->cols * sizeof(float);
 	tensor->grad = motherMatrixBorrow(gradSize);
-	if (tensor->grad) memset(tensor->grad, 0, gradSize);
+	if (tensor->grad) memset(tensor->grad, 0, gradSize); // old memory, so we set it to zero
 }

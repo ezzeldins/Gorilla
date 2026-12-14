@@ -8,3 +8,4 @@ void multiplyBackwardB (Tensor *A, Tensor *B, Tensor *dC);
 void addBiasBackward (Tensor *bias, Tensor *upstream);
 void layerNormBackward (Tensor *x, Tensor *dy);
 void softmaxBackward (Tensor *scores, Tensor *A, Tensor *dA);
+Tensor *tensorCopyGrad (Tensor *tensor);

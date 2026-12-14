@@ -9,14 +9,12 @@
 
 static void tensorZeroData (Tensor *tensor) {
     if (!tensor) return;
-
     int totalSize = tensor->rows * tensor->cols;
     for (int i = 0; i < totalSize; i++) tensor->data[i] = 0.0f;
 }
 
 static Tensor *tensorCopyData (Tensor *tensor) {
     if (!tensor) return NULL;
-
     Tensor *copy = tensorCreate(tensor->rows, tensor->cols);
     if (!copy) return NULL;
 
@@ -27,25 +25,8 @@ static Tensor *tensorCopyData (Tensor *tensor) {
     return copy;
 }
 
-static Tensor *tensorCopyGrad (Tensor *tensor) {
-    if (!tensor) return NULL;
-
-    Tensor *copy = tensorCreate(tensor->rows, tensor->cols);
-    if (!copy) return NULL;
-
-    int totalSize = tensor->rows * tensor->cols;
-    for (int i = 0; i < totalSize; i++)
-        copy->data[i] = tensor->grad ? tensor->grad[i] : 0.0f;
-
-    return copy;
-}
-
 static void tensorSliceBackward (Tensor *tensor, Tensor *sliceGrad, int colStart) {
-    if (!tensor || !sliceGrad) {
-        tensorErrorRaise();
-        return;
-    }
-
+    if (!tensor || !sliceGrad) return;
     for (int i = 0; i < sliceGrad->rows; i++)
         for (int j = 0; j < sliceGrad->cols; j++)
             tensor->data[i * tensor->cols + colStart + j] += sliceGrad->data[i * sliceGrad->cols + j];
@@ -58,7 +39,6 @@ void classificationHeadBackward (Tensor *pooled, Tensor *classW, Tensor *classB,
 
 Tensor *meanPoolBackward (Tensor *input, Tensor *dPooled) {
     if (!input || !dPooled) return NULL;
-
     Tensor *dInput = tensorCreate(input->rows, input->cols);
     if (!dInput) return NULL;
     tensorZeroData(dInput);
@@ -73,9 +53,7 @@ Tensor *meanPoolBackward (Tensor *input, Tensor *dPooled) {
 // low memory: compute this one layer's forward again, then go backward
 Tensor *encoderLayerBackward (Tensor *input, EncoderLayer *layer, Tensor *dOutput, ModelConfig *modelConfig) {
     EncoderLayerCache cache;
-    Tensor *output = encoderLayerForwardCache(input, layer, modelConfig, &cache);
-    if (!output) return NULL; // the cache is already freed
-    tensorFree(output);
+    tensorFree(encoderLayerForwardCache(input, layer, modelConfig, &cache));
 
     Tensor *dInput = encoderLayerBackwardCache(input, layer, &cache, dOutput, modelConfig);
     encoderLayerCacheFree(&cache, modelConfig);
@@ -97,14 +75,11 @@ static void headsBackward (void *context, int start, int end) { // each head wri
 
         Tensor *q = tensorSlice(Q, colStart, colEnd), *k = tensorSlice(K, colStart, colEnd), *v = tensorSlice(V, colStart, colEnd);
         Tensor *dHeadOut = tensorSlice(dConcatenatedHeads, colStart, colEnd);
-        Tensor *dQHead = NULL, *dKHead = NULL, *dVHead = NULL;
-        if (q && k && v) dQHead = tensorCreate(q->rows, q->cols), dKHead = tensorCreate(k->rows, k->cols), dVHead = tensorCreate(v->rows, v->cols);
+        Tensor *dQHead = tensorCreate(Q->rows, dHead), *dKHead = tensorCreate(K->rows, dHead), *dVHead = tensorCreate(V->rows, dHead);
         tensorZeroData(dQHead), tensorZeroData(dKHead), tensorZeroData(dVHead);
 
-        if (dQHead && dKHead && dVHead && dHeadOut) { // else a borrow failed and was counted: skip this head
-            singleHeadAttentionBackwardCache(q, k, v, cache->probabilities[h], dHeadOut, dQHead, dKHead, dVHead, modelConfig->dk);
-            tensorSliceBackward(dQ, dQHead, colStart), tensorSliceBackward(dK, dKHead, colStart), tensorSliceBackward(dV, dVHead, colStart);
-        }
+        singleHeadAttentionBackwardCache(q, k, v, cache->probabilities[h], dHeadOut, dQHead, dKHead, dVHead, modelConfig->dk);
+        tensorSliceBackward(dQ, dQHead, colStart), tensorSliceBackward(dK, dKHead, colStart), tensorSliceBackward(dV, dVHead, colStart);
 
         tensorFree(cache->probabilities[h]);
         cache->probabilities[h] = NULL;
@@ -116,14 +91,7 @@ static void headsBackward (void *context, int start, int end) { // each head wri
 
 // fast way: the forward pass already saved everything in the cache
 Tensor *encoderLayerBackwardCache (Tensor *input, EncoderLayer *layer, EncoderLayerCache *cache, Tensor *dOutput, ModelConfig *modelConfig) {
-    if (!input || !cache || !dOutput || !cache->probabilities || !cache->Q || !cache->K || !cache->V ||
-        !cache->concatenatedHeads || !cache->firstResidualConnection || !cache->x || !cache->hidden ||
-        !cache->leakyHidden || !cache->secondResidualConnection) {
-        tensorErrorRaise();
-        return NULL;
-    }
-
-    long errorsBefore = tensorErrors();
+    if (!cache->Q) return NULL; // a failed forward left the cache empty
     Tensor *Q = cache->Q, *K = cache->K, *V = cache->V, *concatenatedHeads = cache->concatenatedHeads;
     Tensor *firstResidualConnection = cache->firstResidualConnection, *x = cache->x;
     Tensor *hidden = cache->hidden, *leakyHidden = cache->leakyHidden;
@@ -164,8 +132,7 @@ Tensor *encoderLayerBackwardCache (Tensor *input, EncoderLayer *layer, EncoderLa
     tensorZeroData(dQ), tensorZeroData(dK), tensorZeroData(dV);
 
     HeadsBackwardJob headsJob = { Q, K, V, dConcatenatedHeads, dQ, dK, dV, cache, modelConfig };
-    if (!dConcatenatedHeads || !dQ || !dK || !dV) tensorErrorRaise(); // no heads backward without them
-    else if ((long)Q->rows * Q->rows < SMALL_HEADS) headsBackward(&headsJob, 0, modelConfig->heads);
+    if ((long)Q->rows * Q->rows < SMALL_HEADS) headsBackward(&headsJob, 0, modelConfig->heads);
     else threadPoolRun(headsBackward, &headsJob, modelConfig->heads);
 
     multiplyBackwardB(input, layer->W_Q, dQ), multiplyBackwardAData(input, layer->W_Q, dQ, dInput);
@@ -176,18 +143,13 @@ Tensor *encoderLayerBackwardCache (Tensor *input, EncoderLayer *layer, EncoderLa
     tensorFree(dX), tensorFree(dFfnOut), tensorFree(dLeakyHidden), tensorFree(dHidden), tensorFree(dFirstResidualConnection);
     tensorFree(dAttentionOut), tensorFree(dConcatenatedHeads), tensorFree(dQ), tensorFree(dK), tensorFree(dV);
 
-    if (tensorErrors() != errorsBefore) {
-        tensorFree(dInput);
-        return NULL;
-    }
-
     return dInput;
 }
 
 Tensor *encoderStackBackward (Tensor **layerInputs, Transformer *transformer, int numLayers, Tensor *dOutput, ModelConfig *modelConfig) {
     Tensor *currentGrad = tensorCopyData(dOutput);
 
-    for (int i = numLayers - 1; i >= 0 && currentGrad; i--) {
+    for (int i = numLayers - 1; i >= 0; i--) {
         Tensor *nextGrad = encoderLayerBackward(layerInputs[i], &transformer->layers[i], currentGrad, modelConfig);
         tensorFree(currentGrad);
         currentGrad = nextGrad;
@@ -200,7 +162,7 @@ Tensor *encoderStackBackwardCache (Tensor **layerInputs, EncoderLayerCache *cach
     Tensor *currentGrad = tensorCopyData(dOutput);
 
     for (int i = numLayers - 1; i >= 0; i--) {
-        Tensor *nextGrad = currentGrad ? encoderLayerBackwardCache(layerInputs[i], &transformer->layers[i], &caches[i], currentGrad, modelConfig) : NULL;
+        Tensor *nextGrad = encoderLayerBackwardCache(layerInputs[i], &transformer->layers[i], &caches[i], currentGrad, modelConfig);
         encoderLayerCacheFree(&caches[i], modelConfig);
         tensorFree(currentGrad);
         currentGrad = nextGrad;

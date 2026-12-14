@@ -14,7 +14,7 @@
 */
 
 typedef struct Block {
-    size_t size; // size with the header
+    size_t size;         // size with the header
     size_t previousSize; // size of the block before, 0 if first
     int isFree;
     struct Block *nextFree;
@@ -29,8 +29,7 @@ typedef struct {
     size_t peak;
     long borrows;
     long returns;
-    long failures;  // borrows that got NULL, the training step uses it to know something failed
-    long failAfter;
+    long failures;
     Block *freeList;
 } MotherMatrix;
 
@@ -107,20 +106,27 @@ void motherMatrixFree (void) {
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; // many threads can borrow at the same time
 
+#ifdef MOTHER_MATRIX_FAULTS
+static long failAfter; // tests: the borrow number failAfter from now gets NULL
+
+void motherMatrixFailAfter (long borrows) {
+    failAfter = borrows;
+}
+#endif
+
 static void *borrow (size_t bytes) {
     if (!mother.base) {
         printf("motherMatrix: %zu bytes borrowed before motherMatrixCreate\n", bytes);
-        mother.failures++;
         return NULL;
     }
 
-    if (mother.failAfter > 0 && --mother.failAfter == 0) {
-        mother.failures++;
-        return NULL;
-    }
+#ifdef MOTHER_MATRIX_FAULTS
+    if (failAfter && --failAfter == 0) return mother.failures++, NULL;
+#endif
 
     size_t needed = HEADER_SIZE + alignUp(bytes ? bytes : 1);
 
+    // best fit = the smallest free block that is big enough
     Block *best = NULL;
     for (Block *block = mother.freeList; block; block = block->nextFree) {
         if (block->size < needed || (best && block->size >= best->size)) continue;
@@ -138,6 +144,7 @@ static void *borrow (size_t bytes) {
 
     freeListUnlink(best);
 
+    // split = keep what we need, the rest stays free
     if (best->size - needed >= MIN_BLOCK_SIZE) {
         Block *rest = (Block *)((char *)best + needed);
         rest->size = best->size - needed, rest->previousSize = needed;
@@ -171,6 +178,7 @@ static void giveBack (void *memory) {
 
     mother.live -= block->size, mother.returns++;
 
+    // merge with free blocks next to it
     Block *after = nextBlock(block);
     if (after && after->isFree) {
         freeListUnlink(after);
@@ -216,23 +224,7 @@ size_t motherMatrixPeak (void) {
 }
 
 long motherMatrixFailures (void) {
-    pthread_mutex_lock(&lock);
-    long failures = mother.failures;
-    pthread_mutex_unlock(&lock);
-    return failures;
-}
-
-void motherMatrixFailAfter (long borrows) {
-    pthread_mutex_lock(&lock);
-    mother.failAfter = borrows > 0 ? borrows : 0;
-    pthread_mutex_unlock(&lock);
-}
-
-int motherMatrixFailPending (void) {
-    pthread_mutex_lock(&lock);
-    int pending = mother.failAfter > 0;
-    pthread_mutex_unlock(&lock);
-    return pending;
+    return mother.failures;
 }
 
 void motherMatrixReport (void) {

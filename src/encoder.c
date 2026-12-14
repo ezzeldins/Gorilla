@@ -13,6 +13,7 @@ Transformer *transformerCreate (ModelConfig *modelConfig) {
         return NULL;
     }
 
+    long failures = motherMatrixFailures();
     int dFF = modelConfig->dModel * 4;
     for (int i = 0; i < modelConfig->layers; i++) {
         transformer->layers[i].W_Q = tensorCreate(modelConfig->dModel, modelConfig->dModel);
@@ -30,13 +31,7 @@ Transformer *transformerCreate (ModelConfig *modelConfig) {
     transformer->classW = tensorCreate(modelConfig->dModel, transformer->classes);
     transformer->classB = tensorCreate(1, transformer->classes);
 
-    int complete = transformer->classW && transformer->classB;
-    for (int i = 0; i < modelConfig->layers; i++) {
-        EncoderLayer *layer = &transformer->layers[i];
-        complete = complete && layer->W_Q && layer->W_K && layer->W_V && layer->W_O && layer->W1 && layer->W2 && layer->B1 && layer->B2;
-    }
-
-    if (!complete) {
+    if (motherMatrixFailures() != failures) {
         transformerFree(transformer, modelConfig);
         return NULL;
     }
@@ -91,15 +86,6 @@ Tensor *encoderLayerForward (Tensor *input, EncoderLayer *layer, ModelConfig *mo
     return output;
 }
 
-static int cacheComplete (EncoderLayerCache *cache, ModelConfig *modelConfig) {
-    if (!cache->probabilities) return 0;
-    for (int h = 0; h < modelConfig->heads; h++)
-        if (!cache->probabilities[h]) return 0;
-
-    return cache->Q && cache->K && cache->V && cache->concatenatedHeads && cache->firstResidualConnection &&
-           cache->x && cache->hidden && cache->leakyHidden && cache->secondResidualConnection;
-}
-
 Tensor *encoderLayerForwardCache (Tensor *input, EncoderLayer *layer, ModelConfig *modelConfig, EncoderLayerCache *cache) {
     cache->Q = multiply(input, layer->W_Q), cache->K = multiply(input, layer->W_K), cache->V = multiply(input, layer->W_V);
 
@@ -111,10 +97,8 @@ Tensor *encoderLayerForwardCache (Tensor *input, EncoderLayer *layer, ModelConfi
     }
 
     cache->concatenatedHeads = tensorConcat(heads, modelConfig);
-    if (heads) {
-        for (int h = 0; h < modelConfig->heads; h++) tensorFree(heads[h]);
-        motherMatrixReturn(heads);
-    }
+    for (int h = 0; heads && h < modelConfig->heads; h++) tensorFree(heads[h]);
+    motherMatrixReturn(heads);
 
     Tensor *attentionOut = multiply(cache->concatenatedHeads, layer->W_O);
     cache->firstResidualConnection = add(input, attentionOut);
@@ -134,13 +118,9 @@ Tensor *encoderLayerForwardCache (Tensor *input, EncoderLayer *layer, ModelConfi
     cache->secondResidualConnection = add(cache->x, ffnOut);
     tensorFree(ffnOut);
 
+    // every cached tensor feeds the output, so a NULL output is the only sign of a failure: then the cache is emptied
     Tensor *output = layerNormalization(cache->secondResidualConnection);
-    if (!output || !cacheComplete(cache, modelConfig)) {
-        tensorFree(output);
-        encoderLayerCacheFree(cache, modelConfig);
-        return NULL;
-    }
-
+    if (!output) encoderLayerCacheFree(cache, modelConfig);
     return output;
 }
 
@@ -164,13 +144,10 @@ void encoderLayerCacheFree (EncoderLayerCache *cache, ModelConfig *modelConfig) 
 
 
 Tensor *encoderStack (Tensor *input, Transformer *transformer, int numLayers, ModelConfig *modelConfig) {
-    if (!input || !transformer) return NULL;
-
     Tensor *current = input;
     for (int i = 0; i < numLayers; i++) {
         Tensor *next = encoderLayerForward(current, &transformer->layers[i], modelConfig);
         if (i) tensorFree(current);
-        if (!next) return NULL;
         current = next;
     }
     

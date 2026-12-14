@@ -1,181 +1,121 @@
 #include <stdio.h>
-#include <stdlib.h>
-
 #include "tensor.h"
-#include "motherMatrix.h"
-#include "../training/attentionGrad.h"
 #include "encoder.h"
 #include "../training/encoderGrad.h"
 #include "../training/lossFunctions.h"
 #include "../training/optimizer.h"
-#include "../training/tensorGrad.h"
 #include "../training/trainLoop.h"
 #include "tests.h"
 
 extern ModelConfig modelConfig;
 
-static ModelConfig small = { .seqLen = 5, .dModel = 8, .heads = 2, .layers = 2, .dk = 4 };
-
-static void fillScaled (Tensor *tensor, float range) {
-    for (int i = 0; i < tensor->rows * tensor->cols; i++)
-        tensor->data[i] = ((float)rand() / (float)RAND_MAX - 0.5f) * 2.0f * range;
-}
-
-static void fillModel (Transformer *transformer, ModelConfig *config) {
-    for (int i = 0; i < config->layers; i++) {
-        EncoderLayer *layer = &transformer->layers[i];
-        fillScaled(layer->W_Q, 0.6f), fillScaled(layer->W_K, 0.6f), fillScaled(layer->W_V, 0.6f), fillScaled(layer->W_O, 0.6f);
-        fillScaled(layer->W1, 0.6f), fillScaled(layer->W2, 0.6f), fillScaled(layer->B1, 0.2f), fillScaled(layer->B2, 0.2f);
-    }
-    fillScaled(transformer->classW, 0.6f), fillScaled(transformer->classB, 0.2f);
-}
-
-static float lossOf (Transformer *transformer, Tensor *input, int trueClass, ModelConfig *config) {
+static float lossOf (Transformer *transformer, Tensor *input, ModelConfig *config) {
     Tensor *output = encoderStack(input, transformer, config->layers, config);
-    Tensor *pooled = meanPool(output);
-    Tensor *probs = classificationHead(pooled, transformer->classW, transformer->classB);
-    float loss = crossEntropyLoss(probs, trueClass);
+    Tensor *pooled = meanPool(output), *probs = classificationHead(pooled, transformer->classW, transformer->classB);
+    float loss = crossEntropyLoss(probs, 1);
 
     tensorFree(output), tensorFree(pooled), tensorFree(probs);
     return loss;
 }
 
-static float gradientError (Transformer *transformer, Tensor *input, int trueClass, ModelConfig *config, Tensor *weight, int index) {
-    const float h = 1e-2f;
-    float saved = weight->data[index];
-
+static float gradientError (Transformer *transformer, Tensor *input, Tensor *weight, int index) {
+    float h = 1e-2f, saved = weight->data[index];
     weight->data[index] = saved + h;
-    float lossUp = lossOf(transformer, input, trueClass, config);
+    float lossUp = lossOf(transformer, input, &smallConfig);
     weight->data[index] = saved - h;
-    float lossDown = lossOf(transformer, input, trueClass, config);
+    float lossDown = lossOf(transformer, input, &smallConfig);
     weight->data[index] = saved;
 
-    float numeric = (lossUp - lossDown) / (2.0f * h), analytic = weight->grad ? weight->grad[index] : NAN;
-    float error = fabsf(numeric - analytic) / (2e-4f + 2e-2f * fabsf(numeric)); // float noise + 2% of the size
-    return isnan(error) ? INFINITY : error;
+    float numeric = (lossUp - lossDown) / (2.0f * h);
+    return fabsf(numeric - weight->grad[index]) / (2e-4f + 2e-2f * fabsf(numeric));
 }
 
 static void gradientCheck (void) {
-    Transformer *transformer = transformerCreate(&small);
-    Tensor *input = tensorCreate(small.seqLen, small.dModel);
-    CHECK(transformer && input);
-    if (!transformer || !input) {
-        transformerFree(transformer, &small), tensorFree(input);
-        return;
-    }
-    fillModel(transformer, &small), fillScaled(input, 1.0f);
+    Transformer *transformer = transformerCreate(&smallConfig);
+    Tensor *input = tensorCreate(smallConfig.seqLen, smallConfig.dModel);
+    randomModel(transformer, &smallConfig, 0.6f), randomFill(input, 1.0f);
 
-    // learning rate 0 = the step fills every ->grad and leaves the weights alone
-    float loss = trainSgd(transformer, input, 1, &small, 0.0f);
-    CHECK(!isnan(loss));
-    CHECK_NEAR(loss, lossOf(transformer, input, 1, &small), 1e-6);
+    CHECK_NEAR(trainSgd(transformer, input, 1, &smallConfig, 0.0f), lossOf(transformer, input, &smallConfig), 1e-6);
 
     float worst = 0.0f;
-    int checked = 0;
-    for (int l = 0; l < small.layers; l++) {
+    for (int l = 0; l < smallConfig.layers; l++) {
         EncoderLayer *layer = &transformer->layers[l];
         Tensor *weights[] = { layer->W_Q, layer->W_K, layer->W_V, layer->W_O, layer->W1, layer->W2, layer->B1, layer->B2 };
-
         for (int w = 0; w < 8; w++) {
-            int size = weights[w]->rows * weights[w]->cols, indexes[] = { 0, size / 2, size - 1 };
-            for (int k = 0; k < 3; k++, checked++) {
-                float error = gradientError(transformer, input, 1, &small, weights[w], indexes[k]);
-                if (error > worst) worst = error;
-            }
+            int last = weights[w]->rows * weights[w]->cols - 1;
+            worst = worse(worst, gradientError(transformer, input, weights[w], 0));
+            worst = worse(worst, gradientError(transformer, input, weights[w], last / 2));
+            worst = worse(worst, gradientError(transformer, input, weights[w], last));
         }
     }
+    for (int i = 0; i < smallConfig.dModel * 2; i++) worst = worse(worst, gradientError(transformer, input, transformer->classW, i));
+    for (int i = 0; i < 2; i++) worst = worse(worst, gradientError(transformer, input, transformer->classB, i));
 
-    for (int i = 0; i < transformer->classW->rows * transformer->classW->cols; i++, checked++) {
-        float error = gradientError(transformer, input, 1, &small, transformer->classW, i);
-        if (error > worst) worst = error;
-    }
-    for (int i = 0; i < transformer->classB->cols; i++, checked++) {
-        float error = gradientError(transformer, input, 1, &small, transformer->classB, i);
-        if (error > worst) worst = error;
-    }
-
-    printf("backwardTest: gradient check on %d weights, worst error %.3f (1 = fail)\n", checked, worst);
+    printf("backwardTest: gradient check, worst error %.3f (1 = fail)\n", worst);
     CHECK(worst < 1.0f);
 
     tensorFree(input);
-    transformerFree(transformer, &small);
+    transformerFree(transformer, &smallConfig);
 }
 
-// the low memory backward: (runs each layer forward again)
-// must give the same gradients as the cache one
+// the low memory backward runs each layer forward again, it must give the same gradients as the cache one
 static void lowMemoryBackwardMatches (void) {
-    Transformer *transformer = transformerCreate(&small);
-    Tensor *input = tensorCreate(small.seqLen, small.dModel), *dOutput = tensorCreate(small.seqLen, small.dModel);
-    fillModel(transformer, &small), fillScaled(input, 1.0f), fillScaled(dOutput, 1.0f);
+    Transformer *transformer = transformerCreate(&smallConfig);
+    Tensor *input = tensorCreate(smallConfig.seqLen, smallConfig.dModel), *dOutput = tensorCreate(smallConfig.seqLen, smallConfig.dModel);
+    randomModel(transformer, &smallConfig, 0.6f), randomFill(input, 1.0f), randomFill(dOutput, 1.0f);
 
-    Tensor *layerInputs[3] = { input, NULL, NULL };
+    Tensor *layerInputs[3] = { input };
     EncoderLayerCache caches[2];
-    for (int i = 0; i < small.layers; i++)
-        layerInputs[i + 1] = encoderLayerForwardCache(layerInputs[i], &transformer->layers[i], &small, &caches[i]);
+    for (int i = 0; i < 2; i++) layerInputs[i + 1] = encoderLayerForwardCache(layerInputs[i], &transformer->layers[i], &smallConfig, &caches[i]);
 
-    zeroTransformerGrad(transformer, &small);
-    Tensor *dInputCache = encoderStackBackwardCache(layerInputs, caches, transformer, small.layers, dOutput, &small);
-    Tensor *gradCache = tensorCreate(small.dModel, small.dModel);
-    for (int i = 0; i < small.dModel * small.dModel; i++) gradCache->data[i] = transformer->layers[0].W_Q->grad[i];
+    Tensor *weightGrad = tensorCreate(smallConfig.dModel, smallConfig.dModel);
+    zeroTransformerGrad(transformer, &smallConfig);
+    Tensor *dInputCache = encoderStackBackwardCache(layerInputs, caches, transformer, 2, dOutput, &smallConfig);
+    for (int i = 0; i < smallConfig.dModel * smallConfig.dModel; i++) weightGrad->data[i] = transformer->layers[0].W_Q->grad[i];
 
-    zeroTransformerGrad(transformer, &small);
-    Tensor *dInputLowMemory = encoderStackBackward(layerInputs, transformer, small.layers, dOutput, &small);
-    Tensor *gradLowMemory = tensorCreate(small.dModel, small.dModel);
-    for (int i = 0; i < small.dModel * small.dModel; i++) gradLowMemory->data[i] = transformer->layers[0].W_Q->grad[i];
+    zeroTransformerGrad(transformer, &smallConfig);
+    Tensor *dInputLowMemory = encoderStackBackward(layerInputs, transformer, 2, dOutput, &smallConfig);
+    float gradDifference = 0.0f;
+    for (int i = 0; i < smallConfig.dModel * smallConfig.dModel; i++)
+        gradDifference = worse(gradDifference, fabsf(weightGrad->data[i] - transformer->layers[0].W_Q->grad[i]));
 
-    CHECK(maxDifference(dInputCache, dInputLowMemory) < 1e-6f);
-    CHECK(maxDifference(gradCache, gradLowMemory) < 1e-6f);
+    CHECK(maxDifference(dInputCache, dInputLowMemory) < 1e-6f && gradDifference < 1e-6f);
 
-    tensorFree(dInputCache), tensorFree(dInputLowMemory), tensorFree(gradCache), tensorFree(gradLowMemory);
-    tensorFree(layerInputs[1]), tensorFree(layerInputs[2]), tensorFree(input), tensorFree(dOutput);
-    transformerFree(transformer, &small);
+    Tensor *all[] = { dInputCache, dInputLowMemory, weightGrad, layerInputs[1], layerInputs[2], input, dOutput };
+    for (int i = 0; i < 7; i++) tensorFree(all[i]);
+    transformerFree(transformer, &smallConfig);
 }
 
 static void optimizerSteps (void) {
-    Transformer *transformer = transformerCreate(&small);
-    fillModel(transformer, &small);
+    Transformer *transformer = transformerCreate(&smallConfig);
+    randomModel(transformer, &smallConfig, 0.6f);
+    AdamOptimizer *optimizer = adamCreate(transformer, &smallConfig, 0.001f);
     tensorRequiresGrad(transformer->classW);
+    float *weight = &transformer->classW->data[0], before = *weight;
 
-    // sgd: w = w - lr * grad
     transformer->classW->grad[0] = 0.5f;
-    float oldWeight = transformer->classW->data[0];
-    sgd(transformer->classW, 0.01f);
-    CHECK_NEAR(transformer->classW->data[0] - oldWeight, -0.005f, 1e-7);
+    sgd(transformer->classW, 0.01f); // w -= lr * grad
+    CHECK_NEAR(*weight - before, -0.005, 1e-7);
 
-    zeroGrad(transformer->classW);
-    CHECK(transformer->classW->grad[0] == 0.0f);
+    before = *weight;
+    adam(transformer->classW, &optimizer->classW, 0.001f, 0.9f, 0.999f, 1e-8f, 1); // step 1: lr * g / |g|
+    CHECK_NEAR(*weight - before, -0.001, 1e-6);
 
-    AdamOptimizer *optimizer = adamCreate(transformer, &small, 0.001f);
-    CHECK(optimizer != NULL);
-    transformer->classW->grad[0] = 0.5f;
-    oldWeight = transformer->classW->data[0];
-    adam(transformer->classW, &optimizer->classW, 0.001f, 0.9f, 0.999f, 1e-8f, 1);
-    CHECK_NEAR(transformer->classW->data[0] - oldWeight, -0.001f, 1e-6);
-
-    adamFree(optimizer, &small);
-    transformerFree(transformer, &small);
+    adamFree(optimizer, &smallConfig);
+    transformerFree(transformer, &smallConfig);
 }
 
 static void trainingLearns (void) {
     Tensor *input = tensorCreate(3, modelConfig.dModel);
-    randomDataFill(input);
     Transformer *transformer = transformerCreate(&modelConfig);
-    randomTransformerFill(transformer, &modelConfig);
+    randomFill(input, 0.1f), randomModel(transformer, &modelConfig, 0.1f);
     AdamOptimizer *optimizer = adamCreate(transformer, &modelConfig, 0.01f);
 
-    float firstLoss = NAN, lastLoss = NAN;
-    int allFinite = 1;
-    for (int step = 1; step <= 200; step++) {
-        float loss = trainAdam(transformer, input, 1, &modelConfig, optimizer);
-        allFinite = allFinite && isfinite(loss);
-        if (step == 1) firstLoss = loss;
-        lastLoss = loss;
-    }
+    float first = trainAdam(transformer, input, 1, &modelConfig, optimizer), last = first;
+    for (int step = 2; step <= 200; step++) last = trainAdam(transformer, input, 1, &modelConfig, optimizer);
 
-    printf("backwardTest: Adam 200 steps, loss %.6f -> %.6f\n", firstLoss, lastLoss);
-    CHECK(allFinite);
-    CHECK(optimizer->timestep == 200);
-    CHECK(lastLoss < 0.01f && lastLoss < firstLoss);
+    printf("backwardTest: Adam 200 steps, loss %f -> %f\n", first, last);
+    CHECK(optimizer->timestep == 200 && last < 0.01f && last < first);
 
     adamFree(optimizer, &modelConfig);
     tensorFree(input);

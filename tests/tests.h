@@ -4,19 +4,17 @@
 #include "attention.h"
 #include "encoder.h"
 
-/*
-    every check counts, a failed one prints where it is.
-    main returns 1 if any check failed, so CI goes red.
-*/
 extern int checksRun, checksFailed;
 void checkResult (int ok, const char *file, int line, const char *what);
 
 #define CHECK(condition) checkResult(!!(condition), __FILE__, __LINE__, #condition)
-#define CHECK_NEAR(value, expected, tolerance) \
-    checkResult(fabs((double)(value) - (double)(expected)) <= (tolerance), __FILE__, __LINE__, #value " ~= " #expected)
+#define CHECK_NEAR(value, expected, tolerance) CHECK(fabs((double)(value) - (double)(expected)) <= (tolerance))
 
-void randomDataFill (Tensor *tensor);
-void randomTransformerFill (Transformer *transformer, ModelConfig *modelConfig);
+extern ModelConfig smallConfig; // small enough for finite differences and failure sweeps
+
+void randomFill (Tensor *tensor, float range);
+void randomModel (Transformer *transformer, ModelConfig *modelConfig, float range);
+float worse (float worst, float difference); // NAN sticks, so it fails every check
 float maxDifference (Tensor *a, Tensor *b);
 
 void tensorTest (void);

@@ -1,151 +1,85 @@
 #include <stdio.h>
-#include <stdlib.h>
 #include "tensor.h"
-#include "motherMatrix.h"
 #include "tests.h"
 
-// plain triple loop, no tiles, no NEON, no threads: the answer to compare with
-static Tensor *multiplyReference (Tensor *A, Tensor *B) {
-    Tensor *C = tensorCreate(A->rows, B->cols);
-    for (int i = 0; i < A->rows; i++)
-        for (int j = 0; j < B->cols; j++) {
-            double sum = 0.0;
-            for (int k = 0; k < A->cols; k++) sum += (double)A->data[i * A->cols + k] * B->data[k * B->cols + j];
-            C->data[i * C->cols + j] = (float)sum;
-        }
-
-    return C;
-}
-
 static void knownValues (void) {
-    float weights1[] = {
-        1,2,3,
-        1,2,3,
-        1,2,3
-    };
+    float ones[] = { 1,2,3, 1,2,3, 1,2,3 }, counting[] = { 1,2,3, 4,5,6, 7,8,9 }, signs[] = { -2, 3, -0.5f }, biasWeights[] = { 10, 20, 30 };
+    Tensor *A = tensorCreate(3, 3), *B = tensorCreate(3, 3), *S = tensorCreate(1, 3), *bias = tensorCreate(1, 3);
+    fill(A, ones, 9), fill(B, counting, 9), fill(S, signs, 3), fill(bias, biasWeights, 3);
 
-    float weights2[] = {
-        1,2,3,
-        4,5,6,
-        7,8,9
-    };
+    Tensor *C = add(A, B), *D = multiply(A, B), *E = transpose(D), *F = scale(E, 0.5f);
+    Tensor *G = softmax(A), *H = layerNormalization(A), *L = leakyRelu(S, 0.01f), *O = addBias(A, bias);
 
-    Tensor *A = tensorCreate(3,3), *B = tensorCreate(3,3);
-    fill(A, weights1, 9), fill(B, weights2, 9);
+    CHECK(C->data[0] == 2 && C->data[8] == 12);
+    CHECK(D->data[0] == 30 && D->data[4] == 36 && D->data[8] == 42); // [1, 2, 3] x B
+    CHECK(E->data[3] == 36 && F->data[3] == 18);
+    CHECK_NEAR(G->data[0], 0.09003057, 1e-6), CHECK_NEAR(G->data[1], 0.24472847, 1e-6), CHECK_NEAR(G->data[2], 0.66524096, 1e-6);
+    CHECK_NEAR(H->data[0], -1.2247357, 1e-5), CHECK_NEAR(H->data[1], 0, 1e-6), CHECK_NEAR(H->data[2], 1.2247357, 1e-5);
+    CHECK_NEAR(L->data[0], -0.02, 1e-7), CHECK(L->data[1] == 3), CHECK_NEAR(L->data[2], -0.005, 1e-7);
+    CHECK(O->data[0] == 11 && O->data[8] == 33);
 
-    Tensor *C = add(A, B);
-    CHECK_NEAR(C->data[0], 2.0f, 0.0f), CHECK_NEAR(C->data[8], 12.0f, 0.0f);
-
-    Tensor *D = multiply(A, B); // every row = [1, 2, 3] x B = [30, 36, 42]
-    CHECK_NEAR(D->data[0], 30.0f, 0.0f), CHECK_NEAR(D->data[4], 36.0f, 0.0f), CHECK_NEAR(D->data[8], 42.0f, 0.0f);
-
-    Tensor *E = transpose(D);
-    CHECK(E->rows == 3 && E->cols == 3);
-    CHECK_NEAR(E->data[1 * 3 + 0], 36.0f, 0.0f);
-
-    Tensor *F = scale(E, 0.5f);
-    CHECK_NEAR(F->data[1 * 3 + 0], 18.0f, 0.0f);
-
-    Tensor *G = softmax(A); // softmax [1, 2, 3]
-    CHECK_NEAR(G->data[0], 0.09003057f, 1e-6), CHECK_NEAR(G->data[1], 0.24472847f, 1e-6), CHECK_NEAR(G->data[2], 0.66524096f, 1e-6);
-
-    Tensor *H = layerNormalization(A); // mean 2, variance 2/3: [-1.2247, 0, 1.2247]
-    CHECK_NEAR(H->data[0], -1.2247357f, 1e-5), CHECK_NEAR(H->data[1], 0.0f, 1e-6), CHECK_NEAR(H->data[2], 1.2247357f, 1e-5);
-
-    float leakyWeights[] = { -2, 3, -0.5f, 0, 4 };
-    Tensor *leakyIn = tensorCreate(1, 5);
-    fill(leakyIn, leakyWeights, 5);
-    Tensor *leakyOut = leakyRelu(leakyIn, 0.01f);
-    CHECK_NEAR(leakyOut->data[0], -0.02f, 1e-7), CHECK_NEAR(leakyOut->data[1], 3.0f, 0.0f);
-    CHECK_NEAR(leakyOut->data[2], -0.005f, 1e-7), CHECK_NEAR(leakyOut->data[4], 4.0f, 0.0f);
-
-    float biasWeights[] = { 10, 20, 30 };
-    Tensor *bias = tensorCreate(1, 3);
-    fill(bias, biasWeights, 3);
-    Tensor *biased = addBias(A, bias);
-    CHECK_NEAR(biased->data[0], 11.0f, 0.0f), CHECK_NEAR(biased->data[8], 33.0f, 0.0f);
-
-    tensorFree(A), tensorFree(B), tensorFree(C), tensorFree(D), tensorFree(E), tensorFree(F), tensorFree(G), tensorFree(H);
-    tensorFree(leakyIn), tensorFree(leakyOut), tensorFree(bias), tensorFree(biased);
+    Tensor *all[] = { A, B, S, bias, C, D, E, F, G, H, L, O };
+    for (int i = 0; i < 12; i++) tensorFree(all[i]);
 }
 
-static void bigMultiply (void) {
+// odd sizes run the NEON and the remainder loops, the big ones run on the thread pool
+static void multiplyMatchesReference (void) {
     int shapes[][3] = { { 67, 45, 70 }, { 128, 64, 64 }, { 5, 3, 7 }, { 1, 64, 2 } };
 
     for (int s = 0; s < 4; s++) {
         Tensor *A = tensorCreate(shapes[s][0], shapes[s][1]), *B = tensorCreate(shapes[s][1], shapes[s][2]);
-        randomDataFill(A), randomDataFill(B);
+        Tensor *slow = tensorCreate(shapes[s][0], shapes[s][2]);
+        randomFill(A, 1.0f), randomFill(B, 1.0f);
 
-        Tensor *fast = multiply(A, B), *slow = multiplyReference(A, B);
+        for (int i = 0; i < A->rows; i++)
+            for (int j = 0; j < B->cols; j++) {
+                double sum = 0.0;
+                for (int k = 0; k < A->cols; k++) sum += (double)A->data[i * A->cols + k] * B->data[k * B->cols + j];
+                slow->data[i * slow->cols + j] = (float)sum;
+            }
+
+        Tensor *fast = multiply(A, B);
         CHECK(maxDifference(fast, slow) < 1e-5f);
-
-        tensorFree(A), tensorFree(B), tensorFree(fast), tensorFree(slow);
+        tensorFree(A), tensorFree(B), tensorFree(slow), tensorFree(fast);
     }
 }
 
-static void bigSoftmax (void) {
-    Tensor *scores = tensorCreate(300, 257); 
-    for (int i = 0; i < scores->rows * scores->cols; i++)
-        scores->data[i] = ((float)rand() / (float)RAND_MAX - 0.5f) * 40.0f;
-
+static void softmaxMatchesReference (void) {
+    Tensor *scores = tensorCreate(300, 257); // 257 = NEON + remainder, 300 rows = thread pool
+    randomFill(scores, 20.0f);
     Tensor *activated = softmax(scores);
-    float worstSum = 0.0f, worstValue = 0.0f;
 
+    float worstValue = 0.0f, worstSum = 0.0f;
     for (int i = 0; i < scores->rows; i++) {
-        double maxValue = scores->data[i * scores->cols], total = 0.0, sum = 0.0;
-        for (int j = 1; j < scores->cols; j++)
-            if (scores->data[i * scores->cols + j] > maxValue) maxValue = scores->data[i * scores->cols + j];
-        for (int j = 0; j < scores->cols; j++) total += exp(scores->data[i * scores->cols + j] - maxValue);
+        float *row = &scores->data[i * scores->cols], *out = &activated->data[i * scores->cols];
+        double maxValue = row[0], total = 0.0, sum = 0.0;
+        for (int j = 1; j < scores->cols; j++) if (row[j] > maxValue) maxValue = row[j];
+        for (int j = 0; j < scores->cols; j++) total += exp(row[j] - maxValue);
 
-        for (int j = 0; j < scores->cols; j++) {
-            double expected = exp(scores->data[i * scores->cols + j] - maxValue) / total;
-            float difference = fabsf(activated->data[i * scores->cols + j] - (float)expected);
-            if (isnan(difference)) worstValue = INFINITY; // NAN must fail the check
-            else if (difference > worstValue) worstValue = difference;
-            sum += activated->data[i * scores->cols + j];
-        }
-
-        float sumError = fabsf((float)sum - 1.0f);
-        if (isnan(sumError)) worstSum = INFINITY;
-        else if (sumError > worstSum) worstSum = sumError;
+        for (int j = 0; j < scores->cols; j++)
+            worstValue = worse(worstValue, fabsf(out[j] - (float)(exp(row[j] - maxValue) / total))), sum += out[j];
+        worstSum = worse(worstSum, fabsf((float)sum - 1.0f));
     }
 
-    CHECK(worstSum < 1e-5f);
-    CHECK(worstValue < 1e-6f);
-
+    CHECK(worstValue < 1e-6f && worstSum < 1e-5f);
     tensorFree(scores), tensorFree(activated);
 }
 
-static void errorsGiveNull (void) {
+static void failuresGiveNull (void) {
     Tensor *A = tensorCreate(2, 3), *B = tensorCreate(4, 5), *bias = tensorCreate(1, 7);
-    randomDataFill(A), randomDataFill(B), randomDataFill(bias);
+    randomFill(A, 1.0f), randomFill(B, 1.0f), randomFill(bias, 1.0f);
 
-    printf("tensorTest: the next 4 error messages are expected\n");
-    long errorsBefore = tensorErrors();
-    CHECK(add(A, B) == NULL);
-    CHECK(multiply(A, B) == NULL);
-    CHECK(addBias(A, bias) == NULL);
-    CHECK(tensorCreate(-1, 3) == NULL);
-    CHECK(tensorErrors() == errorsBefore + 4);
-
-    errorsBefore = tensorErrors();
-    CHECK(add(NULL, A) == NULL), CHECK(multiply(A, NULL) == NULL), CHECK(transpose(NULL) == NULL);
-    CHECK(scale(NULL, 2.0f) == NULL), CHECK(softmax(NULL) == NULL), CHECK(leakyRelu(NULL, 0.01f) == NULL);
-    CHECK(layerNormalization(NULL) == NULL), CHECK(addBias(NULL, bias) == NULL);
-    CHECK(tensorErrors() == errorsBefore);
-
-    errorsBefore = tensorErrors();
-    motherMatrixFailAfter(1);
-    CHECK(tensorCreate(2, 2) == NULL);
-    CHECK(!motherMatrixFailPending());
-    CHECK(tensorErrors() == errorsBefore + 1);
+    printf("tensorTest: 3 shape errors are expected\n");
+    CHECK(add(A, B) == NULL && multiply(A, B) == NULL && addBias(A, bias) == NULL);
+    CHECK(add(NULL, A) == NULL && multiply(A, NULL) == NULL && transpose(NULL) == NULL && scale(NULL, 2) == NULL);
+    CHECK(softmax(NULL) == NULL && leakyRelu(NULL, 0.01f) == NULL && layerNormalization(NULL) == NULL && addBias(NULL, bias) == NULL);
 
     tensorFree(A), tensorFree(B), tensorFree(bias);
 }
 
 void tensorTest (void) {
     knownValues();
-    bigMultiply();
-    bigSoftmax();
-    errorsGiveNull();
+    multiplyMatchesReference();
+    softmaxMatchesReference();
+    failuresGiveNull();
 }

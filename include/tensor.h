@@ -7,9 +7,6 @@ typedef struct {
     float *grad;
 } Tensor;
 
-long tensorErrors (void);
-void tensorErrorRaise (void);
-
 Tensor *tensorCreate (int rows, int cols);
 void tensorFree (Tensor *m);
 void fill (Tensor *m, float *weights, int len);
