@@ -79,11 +79,6 @@ Tensor **multiHeadAttentionCache (Tensor *query, Tensor *key, Tensor *value, Mod
     Tensor **heads = motherMatrixBorrow(sizeof(Tensor*) * modelConfig->heads);
     if (!heads) return NULL;
 
-    for (int h = 0; h < modelConfig->heads; h++) {
-        heads[h] = NULL;
-        if (probabilities) probabilities[h] = NULL;
-    }
-
     HeadsJob job = { query, key, value, heads, probabilities, modelConfig };
 
     if ((long)query->rows * query->rows < SMALL_HEADS) headsForward(&job, 0, modelConfig->heads);
@@ -91,7 +86,6 @@ Tensor **multiHeadAttentionCache (Tensor *query, Tensor *key, Tensor *value, Mod
 
     return heads;
 }
-
 
 Tensor *tensorConcat (Tensor **heads, ModelConfig *modelConfig) {
     if (!heads) return NULL;
@@ -110,12 +104,11 @@ Tensor *tensorConcat (Tensor **heads, ModelConfig *modelConfig) {
     Tensor *result = tensorCreate(heads[0]->rows, heads[0]->cols * modelConfig->heads);
     if (!result) return NULL;
 
-    for (int h = 0; h < modelConfig->heads; h++) {
-        int hCols = heads[h]->cols;
+    int hCols = heads[0]->cols;
+    for (int h = 0; h < modelConfig->heads; h++)
         for (int i = 0; i < result->rows; i++)
-		    for (int j = 0; j < hCols; j++)
-                result->data[i * result->cols +  h * heads[h]->cols + j] = heads[h]->data[i * heads[h]->cols + j];
-    }                                                                                                                          
+            for (int j = 0; j < hCols; j++)
+                result->data[i * result->cols + h * hCols + j] = heads[h]->data[i * hCols + j];
 
     return result;
 }
