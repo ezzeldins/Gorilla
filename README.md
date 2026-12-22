@@ -219,6 +219,10 @@ Welcome. If you want to learn and build a transformer in pure C, this is the rig
 - [x] Persistent thread pool (matmul, softmax, attention heads)
 - [x] CI on x86 (scalar) and Apple Silicon (NEON) with sanitizers
 
+## Experimental
+
+**Note:** This section is under active development and may change or be removed without notice.
+
 **Data pipeline:**
 - [ ] Syscall collection via dtrace on macOS
 - [ ] Tokenizer = map syscall names to integer IDs
