@@ -250,6 +250,9 @@ int main(void) {{
         c_output = run([str(validator_bin)]).stdout
 
     c_losses = parse_c_results(c_output)
+    if len(c_losses) != num_steps:
+        print(f"result: FAIL (the C model printed {len(c_losses)} losses, expected {num_steps})")
+        return 1
 
     print("Running PyTorch reference training loop...")
     torch_losses = pytorch_results(
@@ -279,14 +282,17 @@ int main(void) {{
         t_l = torch_losses[step]
         diff = abs(c_l - t_l)
 
-        if diff > max_drift:
+        # NaN is never > or <= anything, so ask "is it ok?" and not "is it bad?"
+        passed = diff <= tolerance
+        if not passed:
+            failed = True
+
+        # the first NaN stays the worst
+        if diff > max_drift or (math.isnan(diff) and not math.isnan(max_drift)):
             max_drift = diff
             worst_step = step
 
-        if diff > tolerance:
-            failed = True
-
-        status = "ok" if diff <= tolerance else "DIVERGED"
+        status = "ok" if passed else "DIVERGED"
 
         if step in log_checkpoints or status == "DIVERGED":
             report_lines.append(f"{step:<8}  {c_l:<14.9f}  {t_l:<14.9f}  {diff:<12.2e}  {status}")

@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from array import array
 from pathlib import Path
 
 try:
@@ -53,6 +54,37 @@ def float32_ulp(value):
 
 # the loss comes after the whole forward pass, its last bits change with the CPU
 LOSS_STEPS = 4
+
+# a weight moves only lr * gradient in one step, too little to show a wrong gradient,
+# so every gradient is compared too: |C - PyTorch| / |PyTorch| for the whole tensor
+GRAD_TOLERANCE = 1e-4
+
+# the C program writes the gradients in this order
+GRAD_NAMES = ["classW", "classB", "W_Q", "W_K", "W_V", "W_O", "W1", "W2", "B1", "B2"]
+
+
+def read_c_gradients(path, torch_grads):
+    values = array("f")
+    values.frombytes(path.read_bytes())
+    expected = sum(torch_grads[name].numel() for name in GRAD_NAMES)
+    if len(values) != expected:
+        raise ValueError(f"the C model wrote {len(values)} gradient values, expected {expected}")
+
+    grads, start = {}, 0
+    for name in GRAD_NAMES:
+        size = torch_grads[name].numel()
+        grads[name] = torch.tensor(values[start:start + size], dtype=torch.float64)
+        start += size
+
+    return grads
+
+
+def relative_error(c_grad, torch_grad):
+    torch_grad = torch_grad.reshape(-1).double()
+    difference, size = float((c_grad - torch_grad).norm()), float(torch_grad.norm())
+    if size == 0.0:
+        return 0.0 if difference == 0.0 else math.inf
+    return difference / size
 
 
 def layer_norm_rows(x):
@@ -130,6 +162,7 @@ def pytorch_results(seq_len, d_model, heads):
     probs = torch.softmax(logits, dim=1)
     loss = -torch.log(torch.clamp(probs[0, true_class], min=1e-7))
     loss.backward()
+    grads = {name: param.grad.clone() for name, param in params.items()}
 
     with torch.no_grad():
         for param in params.values():
@@ -151,7 +184,7 @@ def pytorch_results(seq_len, d_model, heads):
         results["B10"] = float(params["B1"].reshape(-1)[0])
         results["B20"] = float(params["B2"].reshape(-1)[0])
 
-    return results
+    return results, grads
 
 
 def main():
@@ -196,8 +229,23 @@ static void fillTransformerPattern (Transformer *transformer, ModelConfig *model
     fillPattern(transformer->classB, 102);
 }
 
+static int writeGradients (const char *path, Transformer *transformer) {
+    EncoderLayer *layer = &transformer->layers[0];
+    Tensor *all[] = { transformer->classW, transformer->classB, layer->W_Q, layer->W_K, layer->W_V, layer->W_O,
+                      layer->W1, layer->W2, layer->B1, layer->B2 }; // same order as GRAD_NAMES
+    FILE *file = fopen(path, "wb");
+    if (!file) return 0;
+
+    int ok = 1;
+    for (int i = 0; i < 10; i++) {
+        size_t size = (size_t)all[i]->rows * all[i]->cols;
+        ok = ok && all[i]->grad && fwrite(all[i]->grad, sizeof(float), size, file) == size;
+    }
+    return fclose(file) == 0 && ok;
+}
+
 int main (int argc, char **argv) {
-    if (argc != 4) return 1;
+    if (argc != 5) return 1;
 
     ModelConfig modelConfig = {
         .seqLen = atoi(argv[1]),
@@ -216,6 +264,7 @@ int main (int argc, char **argv) {
     fillTransformerPattern(transformer, &modelConfig);
 
     float loss = trainSgd(transformer, input, 1, &modelConfig, 0.01f);
+    if (!writeGradients(argv[4], transformer)) return 1; // the step keeps its gradients until the next one
 
     printf("RESULT loss %.9f\\n", loss);
     printf("RESULT classW0 %.9f\\n", transformer->classW->data[0]);
@@ -273,15 +322,19 @@ int main (int argc, char **argv) {
         ]
         run(cmd)
 
-        c_outputs = {}
+        c_outputs, c_gradients, torch_outputs = {}, {}, {}
         for config in CONFIGS:
-            args = [str(config["seq_len"]), str(config["d_model"]), str(config["heads"])]
-            c_outputs[config["name"]] = run([str(validator_bin), *args]).stdout
+            name, grad_path = config["name"], tmp_path / f"{config['name']}.grad"
+            args = [str(config["seq_len"]), str(config["d_model"]), str(config["heads"]), str(grad_path)]
+            c_outputs[name] = run([str(validator_bin), *args]).stdout
+            torch_outputs[name] = pytorch_results(config["seq_len"], config["d_model"], config["heads"])
+            c_gradients[name] = read_c_gradients(grad_path, torch_outputs[name][1])
 
     tolerance = 2e-8
     max_abs = 0.0
     worst_name = ""
     worst_loss = 0.0
+    worst_grad, worst_grad_name = 0.0, ""
     failed = False
     report_lines = []
 
@@ -289,7 +342,7 @@ int main (int argc, char **argv) {
 
     for config in CONFIGS:
         c_results = parse_c_results(c_outputs[config["name"]])
-        torch_results = pytorch_results(config["seq_len"], config["d_model"], config["heads"])
+        torch_results, torch_grads = torch_outputs[config["name"]]
 
         report_lines.append("")
         report_lines.append(f"[{config['name']}] seqLen {config['seq_len']}, d_model {config['d_model']}, "
@@ -314,10 +367,23 @@ int main (int argc, char **argv) {
             status = "MISMATCH" if not passed else (f"ok ({steps:.0f} float step{'' if round(steps) == 1 else 's'})" if diff > tolerance else "ok")
             report_lines.append(f"{name:<12}  C={c_value:.9f}  PyTorch={torch_value:.9f}  diff={diff:.2e}  {status}")
 
+        for name in GRAD_NAMES:
+            error = relative_error(c_gradients[config["name"]][name], torch_grads[name])
+            passed = error <= GRAD_TOLERANCE # False for NaN
+            if not passed:
+                failed = True
+
+            if error > worst_grad or (math.isnan(error) and not math.isnan(worst_grad)):
+                worst_grad, worst_grad_name = error, f"{name} ({config['name']})"
+
+            report_lines.append(f"grad {name:<7}  {torch_grads[name].numel():>5} values  relative error={error:.2e}  {'ok' if passed else 'MISMATCH'}")
+
     report_lines.append("")
     report_lines.append(f"tolerance: {tolerance} (loss: {tolerance} or {LOSS_STEPS} float steps)")
     report_lines.append(f"worst drift: {worst_name} at {max_abs:.2e}")
     report_lines.append(f"worst loss drift: {worst_loss:.2e}")
+    report_lines.append(f"gradient tolerance: {GRAD_TOLERANCE} (relative, whole tensor)")
+    report_lines.append(f"worst gradient error: {worst_grad_name} at {worst_grad:.2e}")
 
     if failed:
         report_lines.append("result: FAIL")
