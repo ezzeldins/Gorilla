@@ -6,8 +6,7 @@ We do not use big frameworks, libraries, or automatic code generation for the C 
 
 ## AI and LLM Rule
 
-- **BANNED:** Do not use AI to write the C code. The point of the project is to understand the math and memory layout yourself. AI-generated C will be rejected.
-- **ALLOWED:** You can use AI to research math formulas, fix typos, write documentation, or ask for better code practices, as long as you review the result carefully.
+- **Under Review:**
 
 ## Memory Discipline
 
