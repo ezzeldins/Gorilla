@@ -2,8 +2,6 @@
 #include "encoder.h"
 #include "tests.h"
 
-extern ModelConfig modelConfig;
-
 void encoderTest (void) {
     int T = 7;
     Tensor *input = tensorCreate(T, modelConfig.dModel);

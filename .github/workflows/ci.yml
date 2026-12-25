@@ -33,13 +33,9 @@ jobs:
         run: |
           lscpu | grep "Model name"
           make validate
-          cat benchmarks/validationReport.txt
 
       - name: Sanitizers (ASan + UBSan)
-        run: |
-          gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -pthread -DMOTHER_MATRIX_FAULTS \
-              -Iinclude -Itraining -Itests src/*.c training/*.c tests/*.c -o guerrilla-sanitized -lm
-          ./guerrilla-sanitized > /dev/null
+        run: make sanitize
 
   # ARM: the NEON code runs here
   # Linux and not a Mac: GitHub is short of Macs and cancels those jobs, which fails the whole run
@@ -71,16 +67,10 @@ jobs:
       - name: Validate Gradients against PyTorch (NEON and scalar)
         run: |
           make validate
-          cat benchmarks/validationReport.txt
-          make validate-scalar
+          make validate ARGS=--scalar
 
       - name: Validate 200 Adam Steps against PyTorch
-        run: |
-          make validate-drift
-          cat benchmarks/adam_drift_report.txt
+        run: make validate-drift
 
       - name: Sanitizers (ASan + UBSan)
-        run: |
-          cc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -pthread -DMOTHER_MATRIX_FAULTS \
-              -Iinclude -Itraining -Itests src/*.c training/*.c tests/*.c -o guerrilla-sanitized -lm
-          ./guerrilla-sanitized > /dev/null
+        run: make sanitize

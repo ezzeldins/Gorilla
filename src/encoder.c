@@ -61,23 +61,6 @@ void transformerFree (Transformer *transformer, ModelConfig *modelConfig) {
     motherMatrixReturn(transformer);
 }
 
-Tensor *feedForward (Tensor *x, Tensor *W1, Tensor *B1, Tensor *W2, Tensor *B2) {
-    Tensor *theta = multiply(x, W1);
-    Tensor *h = addBias(theta, B1);
-    tensorFree(theta);
-
-    Tensor *leakyH = leakyRelu(h, 0.01);
-    tensorFree(h);
-
-    Tensor *beta = multiply(leakyH, W2);
-    tensorFree(leakyH);
-
-    Tensor *FFN = addBias(beta, B2);
-    tensorFree(beta);
-
-    return FFN;
-}
-
 Tensor *encoderLayerForward (Tensor *input, EncoderLayer *layer, ModelConfig *modelConfig) {
     EncoderLayerCache cache;
     Tensor *output = encoderLayerForwardCache(input, layer, modelConfig, &cache);

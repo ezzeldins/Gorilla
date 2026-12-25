@@ -5,14 +5,6 @@
 #include "motherMatrix.h"
 #include "threadPool.h"
 
-ModelConfig modelConfig = {
-    .seqLen = SEQ_LEN,
-    .dModel = D_MODEL,
-    .heads  = NUM_HEADS,
-    .dk = D_MODEL / NUM_HEADS, 
-    .layers = NUM_LAYERS
-};
-
 Tensor* tensorSlice (Tensor *tensor, int colStart, int colEnd) {
     if (!tensor) return NULL;
 
@@ -46,14 +38,9 @@ static Tensor *attention (Tensor *query, Tensor *key, Tensor *value, int dk, Ten
     tensorFree(scaled);
 
     Tensor *scores = multiply(softed, value);
-    if (probability) *probability = softed;
-    else tensorFree(softed);
+    *probability = softed;
 
     return scores;
-}
-
-Tensor **multiHeadAttention (Tensor *query, Tensor *key, Tensor *value, ModelConfig *modelConfig) {
-    return multiHeadAttentionCache(query, key, value, modelConfig, NULL);
 }
 
 typedef struct { Tensor *query, *key, *value, **heads, **probabilities; ModelConfig *modelConfig; } HeadsJob;
@@ -69,7 +56,7 @@ static void headsForward (void *context, int start, int end) {
         Tensor *q = tensorSlice(query, colStart, colEnd);
         Tensor *k = tensorSlice(key, colStart, colEnd);
         Tensor *v = tensorSlice(value, colStart, colEnd);
-        heads[h] = attention(q, k, v, modelConfig->dk, probabilities ? &probabilities[h] : NULL);
+        heads[h] = attention(q, k, v, modelConfig->dk, &probabilities[h]);
         tensorFree(q); tensorFree(k); tensorFree(v);
     }
 }

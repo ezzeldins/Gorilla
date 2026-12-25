@@ -3,16 +3,6 @@
 #include "attention.h"
 #include "tensorGrad.h"
 
-void singleHeadAttentionBackward (Tensor *Q, Tensor *K, Tensor *V, Tensor *dScores, Tensor *dQ, Tensor *dK, Tensor *dV, int d_k) {
-    // no cache here, so compute the softmax again
-    Tensor *Kt = transpose(K), *scores = multiply(Q, Kt);
-    Tensor *scaledScores = scale(scores, 1.0f / sqrt(d_k)), *softed = softmax(scaledScores);
-
-    singleHeadAttentionBackwardCache(Q, K, V, softed, dScores, dQ, dK, dV, d_k);
-
-    tensorFree(Kt), tensorFree(scores), tensorFree(scaledScores), tensorFree(softed);
-}
-
 void singleHeadAttentionBackwardCache (Tensor *Q, Tensor *K, Tensor *V, Tensor *softed, Tensor *dScores, Tensor *dQ, Tensor *dK, Tensor *dV, int d_k) {
     if (!Q || !K || !V || !softed) return;
 

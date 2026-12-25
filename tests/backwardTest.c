@@ -1,13 +1,10 @@
 #include <stdio.h>
 #include "tensor.h"
 #include "encoder.h"
-#include "../training/encoderGrad.h"
 #include "../training/lossFunctions.h"
 #include "../training/optimizer.h"
 #include "../training/trainLoop.h"
 #include "tests.h"
-
-extern ModelConfig modelConfig;
 
 static float lossOf (Transformer *transformer, Tensor *input, ModelConfig *config) {
     Tensor *output = encoderStack(input, transformer, config->layers, config);
@@ -58,34 +55,6 @@ static void gradientCheck (void) {
     transformerFree(transformer, &smallConfig);
 }
 
-// the low memory backward runs each layer forward again, it must give the same gradients as the cache one
-static void lowMemoryBackwardMatches (void) {
-    Transformer *transformer = transformerCreate(&smallConfig);
-    Tensor *input = tensorCreate(smallConfig.seqLen, smallConfig.dModel), *dOutput = tensorCreate(smallConfig.seqLen, smallConfig.dModel);
-    randomModel(transformer, &smallConfig, 0.6f), randomFill(input, 1.0f), randomFill(dOutput, 1.0f);
-
-    Tensor *layerInputs[3] = { input };
-    EncoderLayerCache caches[2];
-    for (int i = 0; i < 2; i++) layerInputs[i + 1] = encoderLayerForwardCache(layerInputs[i], &transformer->layers[i], &smallConfig, &caches[i]);
-
-    Tensor *weightGrad = tensorCreate(smallConfig.dModel, smallConfig.dModel);
-    zeroTransformerGrad(transformer, &smallConfig);
-    Tensor *dInputCache = encoderStackBackwardCache(layerInputs, caches, transformer, 2, dOutput, &smallConfig);
-    for (int i = 0; i < smallConfig.dModel * smallConfig.dModel; i++) weightGrad->data[i] = transformer->layers[0].W_Q->grad[i];
-
-    zeroTransformerGrad(transformer, &smallConfig);
-    Tensor *dInputLowMemory = encoderStackBackward(layerInputs, transformer, 2, dOutput, &smallConfig);
-    float gradDifference = 0.0f;
-    for (int i = 0; i < smallConfig.dModel * smallConfig.dModel; i++)
-        gradDifference = worse(gradDifference, fabsf(weightGrad->data[i] - transformer->layers[0].W_Q->grad[i]));
-
-    CHECK(maxDifference(dInputCache, dInputLowMemory) < 1e-6f && gradDifference < 1e-6f);
-
-    Tensor *all[] = { dInputCache, dInputLowMemory, weightGrad, layerInputs[1], layerInputs[2], input, dOutput };
-    for (int i = 0; i < 7; i++) tensorFree(all[i]);
-    transformerFree(transformer, &smallConfig);
-}
-
 static void optimizerSteps (void) {
     Transformer *transformer = transformerCreate(&smallConfig);
     randomModel(transformer, &smallConfig, 0.6f);
@@ -124,7 +93,6 @@ static void trainingLearns (void) {
 
 void backwardTest (void) {
     gradientCheck();
-    lowMemoryBackwardMatches();
     optimizerSteps();
     trainingLearns();
 }

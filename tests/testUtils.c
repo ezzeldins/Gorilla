@@ -3,6 +3,7 @@
 #include "tests.h"
 
 int checksRun = 0, checksFailed = 0;
+ModelConfig modelConfig = { .seqLen = 1024, .dModel = 64, .heads = 4, .layers = 6, .dk = 16 };
 ModelConfig smallConfig = { .seqLen = 5, .dModel = 8, .heads = 2, .layers = 2, .dk = 4 };
 
 void checkResult (int ok, const char *file, int line, const char *what) {

@@ -1,6 +1,5 @@
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include "trainLoop.h"
 #include "tensorGrad.h"
 #include "lossFunctions.h"

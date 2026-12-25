@@ -1,13 +1,16 @@
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
-#include <arm_neon.h>
-#endif
 #include "tensor.h"
 #include "motherMatrix.h"
 #include "threadPool.h"
+
+// NEON = 4 numbers at once on ARM, -DFORCE_SCALAR turns it off.
+// a NEON loop does the groups of 4 and the plain loop after it does the rest (without NEON: everything)
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(FORCE_SCALAR)
+#include <arm_neon.h>
+#define USE_NEON
+#endif
 
 #define TENSOR_HEADER_SIZE (((sizeof(Tensor) + MOTHER_ALIGNMENT - 1) / MOTHER_ALIGNMENT) * MOTHER_ALIGNMENT)
 
@@ -99,8 +102,8 @@ static void multiplyRows (void *context, int start, int end) { // start, end = t
 				int kEnd = (kk + TILE < matrix1->cols) ? kk + TILE : matrix1->cols;
 				int jEnd = (jj + TILE < matrix2->cols) ? jj + TILE : matrix2->cols;
 
-#if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
 				int i = ii;
+#ifdef USE_NEON
 				for (; i <= iEnd - 4; i += 4) {
 					int j = jj;
 					for (; j <= jEnd - 4; j += 4) {
@@ -122,7 +125,6 @@ static void multiplyRows (void *context, int start, int end) { // start, end = t
 						vst1q_f32(&matrixDot->data[(i + 2) * matrixDot->cols + j], c2);
 						vst1q_f32(&matrixDot->data[(i + 3) * matrixDot->cols + j], c3);
 					}
-					// Remainder loop for j — not dead code. Only skipped when jEnd - jj is a multiple of 4.
 					for (; j < jEnd; j++) {
 						for (int r_idx = 0; r_idx < 4; r_idx++) {
 							float sum = 0.0f;
@@ -132,7 +134,7 @@ static void multiplyRows (void *context, int start, int end) { // start, end = t
 						}
 					}
 				}
-				// Remainder loop for i — not dead code. Only skipped when iEnd - ii is a multiple of 4.
+#endif
 				for (; i < iEnd; i++) {
 					for (int k = kk; k < kEnd; k++) {
 						float r = matrix1->data[i * matrix1->cols + k];
@@ -140,15 +142,6 @@ static void multiplyRows (void *context, int start, int end) { // start, end = t
 							matrixDot->data[i * matrixDot->cols + j] += r * matrix2->data[k * matrix2->cols + j];
 					}
 				}
-#else
-				for (int i = ii; i < iEnd; i++) {
-					for (int k = kk; k < kEnd; k++) {
-						float r = matrix1->data[i * matrix1->cols + k];
-						for (int j = jj; j < jEnd; j++)
-							matrixDot->data[i * matrixDot->cols + j] += r * matrix2->data[k * matrix2->cols + j];
-					}
-				}
-#endif
 
 			}
 		}
@@ -197,7 +190,7 @@ Tensor *scale (Tensor *matrix, float scale) {
 	return scaled;
 }
 
-#if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+#ifdef USE_NEON
 static inline float32x4_t expNeon (float32x4_t x) {
 	uint32x4_t tooSmall = vcltq_f32(x, vdupq_n_f32(-87.3365447505f));
 	x = vmaxq_f32(x, vdupq_n_f32(-87.3365447505f));
@@ -226,7 +219,7 @@ static void softmaxRows (void *context, int start, int end) {
 	Tensor *matrix = job->matrix, *activated = job->activated;
 
 	for (int i = start; i < end; i++) {
-#if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+#ifdef USE_NEON
 		float maxVal = matrix->data[i * matrix->cols];
 		float32x4_t vmax = vdupq_n_f32(maxVal);
 		int j = 0;
@@ -235,7 +228,6 @@ static void softmaxRows (void *context, int start, int end) {
 			vmax = vmaxq_f32(vmax, vx);
 		}
 		maxVal = vmaxvq_f32(vmax);
-		// Remainder loop — not dead code. Only skipped when matrix->cols is a multiple of 4.
 		for (; j < matrix->cols; j++)
 			if (matrix->data[i * matrix->cols + j] > maxVal) maxVal = matrix->data[i * matrix->cols + j];
 
@@ -293,26 +285,19 @@ Tensor *leakyRelu (Tensor *matrix, float alpha) {
 	if (!activated) return NULL;
 
 	for (int i = 0; i < matrix->rows; i++) {
-#if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
 		int j = 0;
+#ifdef USE_NEON
 		for (; j <= matrix->cols - 4; j += 4) {
 			float32x4_t vx = vld1q_f32(&matrix->data[i * matrix->cols + j]);
 			float32x4_t vscaled = vmulq_n_f32(vx, alpha);
 			float32x4_t vout = vmaxq_f32(vx, vscaled);
 			vst1q_f32(&activated->data[i * activated->cols + j], vout);
 		}
-		/* Remainder loop (not dead code): only skipped when the dimension is a multiple of 4 
-		(true for current D_MODEL/d_ff, not guaranteed generally) */
+#endif
 		for (; j < matrix->cols; j++) {
 			float value = matrix->data[i * matrix->cols + j];
 			activated->data[i * activated->cols + j] = value > 0 ? value : alpha * value;
 		}
-#else
-		for (int j = 0; j < matrix->cols; j++) {
-			float value = matrix->data[i * matrix->cols + j];
-			activated->data[i * activated->cols + j] = value > 0 ? value : alpha * value;
-		}
-#endif
 	}
 
 	return activated;
@@ -340,15 +325,6 @@ Tensor *layerNormalization (Tensor *matrix) {
 	}
 
 	return normalized;
-}
-	
-void tensorPrint (Tensor *matrix) {
-	printf("Matrix Dimensions: %d x %d\n", matrix->rows, matrix->cols);
-	for (int i = 0; i < matrix->rows; i++) {
-		for (int j = 0; j < matrix->cols; j++)
-			printf("\t%f", matrix->data[i * matrix->cols + j]);
-		printf("\n");
-	}
 }
 
 void tensorRequiresGrad (Tensor *tensor) {

@@ -1,10 +1,14 @@
 #include <math.h>
 #include <stdio.h>
-#if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
-#include <arm_neon.h>
-#endif
 #include "tensorGrad.h"
 #include "threadPool.h"
+
+// NEON = 4 numbers at once on ARM, -DFORCE_SCALAR turns it off.
+// the NEON loop does the groups of 4 and the plain loop after it does the rest (without NEON: everything)
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(FORCE_SCALAR)
+#include <arm_neon.h>
+#define USE_NEON
+#endif
 
 #define TILE 32
 
@@ -24,8 +28,8 @@ void leakyReluBackward (Tensor *A, Tensor *dC, float alpha) {
     if (!A->grad) return;
 
     for (int i = 0; i < A->rows; i++) {
-#if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
         int j = 0;
+#ifdef USE_NEON
         float32x4_t valpha = vdupq_n_f32(alpha);
         for (; j <= A->cols - 4; j += 4) {
             float32x4_t va = vld1q_f32(&A->data[i * A->cols + j]);
@@ -36,14 +40,9 @@ void leakyReluBackward (Tensor *A, Tensor *dC, float alpha) {
             float32x4_t vprev = vld1q_f32(&A->grad[i * A->cols + j]);
             vst1q_f32(&A->grad[i * A->cols + j], vaddq_f32(vprev, vgrad));
         }
-        // Remainder loop (Only skipped when the dimension is a multiple of 4
-        // (true for current D_MODEL/d_ff, but it's not guaranteed generally)
+#endif
         for (; j < A->cols; j++)
             A->grad[i * A->cols + j] += A->data[i * A->cols + j] > 0 ? dC->data[i * dC->cols + j] : alpha * dC->data[i * dC->cols + j];
-#else
-        for (int j = 0; j < A->cols; j++)
-            A->grad[i * A->cols + j] += A->data[i * A->cols + j] > 0 ? dC->data[i * dC->cols + j] : alpha * dC->data[i * dC->cols + j];
-#endif
     }
 }
 
@@ -53,29 +52,31 @@ void layerNormBackward (Tensor *x, Tensor *dy) {
     if (!x->grad) return;
 
     for (int i = 0; i < x->rows; i++) {
-#if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
-        float32x4_t vsum = vdupq_n_f32(0.0f);
+        float mean = 0.0f, variance = 0.0f, meanDy = 0.0f, meanDyY = 0.0f;
         int j = 0;
+#ifdef USE_NEON
+        float32x4_t vsum = vdupq_n_f32(0.0f);
         for (; j <= x->cols - 4; j += 4) {
             float32x4_t vx = vld1q_f32(&x->data[i * x->cols + j]);
             vsum = vaddq_f32(vsum, vx);
         }
-        float mean = vaddvq_f32(vsum);
-        // Remainder loop — not dead code. Only skipped when the dimension is a
-        // multiple of 4 (true for current D_MODEL/d_ff, not guaranteed generally).
+        mean = vaddvq_f32(vsum);
+#endif
         for (; j < x->cols; j++)
             mean += x->data[i * x->cols + j];
         mean /= x->cols;
 
+        j = 0;
+#ifdef USE_NEON
         float32x4_t vmean = vdupq_n_f32(mean);
         float32x4_t vvar = vdupq_n_f32(0.0f);
-        j = 0;
         for (; j <= x->cols - 4; j += 4) {
             float32x4_t vx = vld1q_f32(&x->data[i * x->cols + j]);
             float32x4_t vdiff = vsubq_f32(vx, vmean);
             vvar = vfmaq_f32(vvar, vdiff, vdiff);
         }
-        float variance = vaddvq_f32(vvar);
+        variance = vaddvq_f32(vvar);
+#endif
         for (; j < x->cols; j++) {
             float diff = x->data[i * x->cols + j] - mean;
             variance += diff * diff;
@@ -83,11 +84,12 @@ void layerNormBackward (Tensor *x, Tensor *dy) {
         variance /= x->cols;
 
         float invStd = 1.0f / sqrtf(variance + 1e-5f);
-        float32x4_t vinvStd = vdupq_n_f32(invStd);
 
+        j = 0;
+#ifdef USE_NEON
+        float32x4_t vinvStd = vdupq_n_f32(invStd);
         float32x4_t vmeanDy = vdupq_n_f32(0.0f);
         float32x4_t vmeanDyY = vdupq_n_f32(0.0f);
-        j = 0;
         for (; j <= x->cols - 4; j += 4) {
             float32x4_t vx = vld1q_f32(&x->data[i * x->cols + j]);
             float32x4_t vdy = vld1q_f32(&dy->data[i * x->cols + j]);
@@ -95,8 +97,9 @@ void layerNormBackward (Tensor *x, Tensor *dy) {
             vmeanDy = vaddq_f32(vmeanDy, vdy);
             vmeanDyY = vfmaq_f32(vmeanDyY, vdy, vy);
         }
-        float meanDy = vaddvq_f32(vmeanDy);
-        float meanDyY = vaddvq_f32(vmeanDyY);
+        meanDy = vaddvq_f32(vmeanDy);
+        meanDyY = vaddvq_f32(vmeanDyY);
+#endif
         for (; j < x->cols; j++) {
             float xi = x->data[i * x->cols + j], yi = (xi - mean) * invStd;
             float dyi = dy->data[i * x->cols + j];
@@ -104,9 +107,10 @@ void layerNormBackward (Tensor *x, Tensor *dy) {
         }
         meanDy /= x->cols, meanDyY /= x->cols;
 
+        j = 0;
+#ifdef USE_NEON
         float32x4_t vmDy = vdupq_n_f32(meanDy);
         float32x4_t vmDyY = vdupq_n_f32(meanDyY);
-        j = 0;
         for (; j <= x->cols - 4; j += 4) {
             float32x4_t vx = vld1q_f32(&x->data[i * x->cols + j]);
             float32x4_t vdy = vld1q_f32(&dy->data[i * x->cols + j]);
@@ -117,43 +121,13 @@ void layerNormBackward (Tensor *x, Tensor *dy) {
             float32x4_t vcurr = vld1q_f32(&x->grad[i * x->cols + j]);
             vst1q_f32(&x->grad[i * x->cols + j], vaddq_f32(vcurr, vgrad));
         }
+#endif
         for (; j < x->cols; j++) {
             float xi = x->data[i * x->cols + j], yi = (xi - mean) * invStd;
             float dyi = dy->data[i * x->cols + j];
             float grad_val = (dyi - meanDy - yi * meanDyY) * invStd;
             x->grad[i * x->cols + j] += grad_val;
         }
-#else
-        float mean = 0.0f, variance = 0.0f;
-        for (int j = 0; j < x->cols; j++)
-            mean += x->data[i * x->cols + j];
-        mean /= x->cols;
-
-        for (int j = 0; j < x->cols; j++) {
-            float diff = x->data[i * x->cols + j] - mean;
-            variance += diff * diff;
-        }
-        variance /= x->cols;
-
-        float invStd = 1.0f / sqrtf(variance + 1e-5f);
-
-        float meanDy = 0.0f, meanDyY = 0.0f;
-        for (int j = 0; j < x->cols; j++) {
-            float xi = x->data[i * x->cols + j], yi = (xi - mean) * invStd;
-            float dyi = dy->data[i * x->cols + j];
-
-            meanDy += dyi, meanDyY += dyi * yi;
-        }
-        meanDy /= x->cols, meanDyY /= x->cols;
-
-        for (int j = 0; j < x->cols; j++) {
-            float xi = x->data[i * x->cols + j], yi = (xi - mean) * invStd;
-            float dyi = dy->data[i * x->cols + j];
-
-            float grad_val = (dyi - meanDy - yi * meanDyY) * invStd;
-            x->grad[i * x->cols + j] += grad_val;
-        }
-#endif
     }
 }
 
@@ -213,8 +187,8 @@ static void backwardARows (void *context, int start, int end) { // start, end = 
                 int jEnd = (jj + TILE < A->cols) ? jj + TILE : A->cols;
                 int kEnd = (kk + TILE < dC->cols) ? kk + TILE : dC->cols;
 
-#if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
                 int i = ii;
+#ifdef USE_NEON
                 for (; i <= iEnd - 4; i += 4) {
                     int j = jj;
                     for (; j <= jEnd - 4; j += 4) {
@@ -268,14 +242,13 @@ static void backwardARows (void *context, int start, int end) { // start, end = 
                         dest[(i + 3) * A->cols + (j + 2)] += vaddvq_f32(s32);
                         dest[(i + 3) * A->cols + (j + 3)] += vaddvq_f32(s33);
 
-                        // Remainder loop for k (Only skipped when kEnd - kk % 4 == 0)
                         for (; k < kEnd; k++) {
                             for (int r = 0; r < 4; r++)
                                 for (int c = 0; c < 4; c++)
                                     dest[(i + r) * A->cols + (j + c)] += dC->data[(i + r) * dC->cols + k] * B->data[(j + c) * B->cols + k];
                         }
                     }
-                    // Remainder loop for j (Only skipped when jEnd - jj % 4 == 0)
+                    
                     for (; j < jEnd; j++) {
                         for (int r = 0; r < 4; r++) {
                             float tempSum = 0.0f;
@@ -285,7 +258,7 @@ static void backwardARows (void *context, int start, int end) { // start, end = 
                         }
                     }
                 }
-                // Remainder loop for i (Only skipped when iEnd - ii % 4 == 0)
+#endif
                 for (; i < iEnd; i++) {
                     for (int j = jj; j < jEnd; j++) {
                         float tempSum = 0.0f;
@@ -294,16 +267,6 @@ static void backwardARows (void *context, int start, int end) { // start, end = 
                         dest[i * A->cols + j] += tempSum;
                     }
                 }
-#else
-                for (int i = ii; i < iEnd; i++) {
-                    for (int j = jj; j < jEnd; j++) {
-                        float tempSum = 0.0f;
-                        for (int k = kk; k < kEnd; k++)
-                            tempSum += dC->data[i * dC->cols + k] * B->data[j * B->cols + k];
-                        dest[i * A->cols + j] += tempSum;
-                    }
-                }
-#endif
 
             }
         }
@@ -357,8 +320,8 @@ static void backwardBTiles (void *context, int start, int end) { // start, end =
                 int kEnd = (kk + TILE < A->cols) ? kk + TILE : A->cols;
                 int jEnd = (jj + TILE < B->cols) ? jj + TILE : B->cols;
 
-#if !defined(FORCE_SCALAR) && defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
                 int k = kk;
+#ifdef USE_NEON
                 for (; k <= kEnd - 4; k += 4) {
                     int j = jj;
                     for (; j <= jEnd - 4; j += 4) {
@@ -380,7 +343,7 @@ static void backwardBTiles (void *context, int start, int end) { // start, end =
                         vst1q_f32(&B->grad[(k + 2) * B->cols + j], c2);
                         vst1q_f32(&B->grad[(k + 3) * B->cols + j], c3);
                     }
-                    // Remainder for j (Only skipped when jEnd - jj is a multiple of 4)
+                    
                     for (; j < jEnd; j++) {
                         for (int r_idx = 0; r_idx < 4; r_idx++) {
                             float sum = 0.0f;
@@ -390,23 +353,15 @@ static void backwardBTiles (void *context, int start, int end) { // start, end =
                         }
                     }
                 }
-                // Remainder for k (Only skipped when kEnd - kk is a multiple of 4)
-                for (; k < kEnd; k++) {
-                    for (int i = ii; i < iEnd; i++) {
-                        float r = A->data[i * A->cols + k];
-                        for (int j = jj; j < jEnd; j++)
-                            B->grad[k * B->cols + j] += r * dC->data[i * dC->cols + j];
-                    }
-                }
-#else
-                for (int i = ii; i < iEnd; i++) {
-                    for (int k = kk; k < kEnd; k++) {
-                        float r = A->data[i * A->cols + k];
-                        for (int j = jj; j < jEnd; j++)
-                            B->grad[k * B->cols + j] += r * dC->data[i * dC->cols + j];
-                    }
-                }
 #endif
+                // i outside, k inside: the other order gives the same numbers but is slower
+                for (int i = ii; i < iEnd; i++) {
+                    for (int rest = k; rest < kEnd; rest++) {
+                        float r = A->data[i * A->cols + rest];
+                        for (int j = jj; j < jEnd; j++)
+                            B->grad[rest * B->cols + j] += r * dC->data[i * dC->cols + j];
+                    }
+                }
 
             }
         }

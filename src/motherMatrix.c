@@ -14,8 +14,8 @@
 */
 
 typedef struct Block {
-    size_t size;         // size with the header
-    size_t previousSize; // size of the block before, 0 if first
+    size_t size;
+    size_t previousSize;
     int isFree;
     struct Block *nextFree;
     struct Block *previousFree;
@@ -159,11 +159,6 @@ static void *borrow (size_t bytes) {
     mother.live += best->size, mother.borrows++;
     if (mother.live > mother.peak) mother.peak = mother.live;
 
-#ifdef MOTHER_MATRIX_POISON
-    // 0xFF bytes are NaN, so reading before writing is easy to see
-    memset((char *)best + HEADER_SIZE, 0xFF, best->size - HEADER_SIZE);
-#endif
-
     return (char *)best + HEADER_SIZE;
 }
 
@@ -211,16 +206,8 @@ void motherMatrixReturn (void *memory) {
     pthread_mutex_unlock(&lock);
 }
 
-size_t motherMatrixCapacity (void) {
-    return mother.capacity;
-}
-
 size_t motherMatrixLive (void) {
     return mother.live;
-}
-
-size_t motherMatrixPeak (void) {
-    return mother.peak;
 }
 
 long motherMatrixFailures (void) {

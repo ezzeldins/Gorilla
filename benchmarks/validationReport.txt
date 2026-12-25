@@ -14,6 +14,16 @@ W10           C=-0.019920161  PyTorch=-0.019920161  diff=6.07e-12  ok
 W20           C=0.159998655  PyTorch=0.159998655  diff=3.19e-10  ok
 B10           C=-0.080057710  PyTorch=-0.080057710  diff=4.09e-10  ok
 B20           C=0.179864377  PyTorch=0.179864392  diff=1.47e-08  ok
+grad classW       8 values  relative error=6.56e-08  ok
+grad classB       2 values  relative error=0.00e+00  ok
+grad W_Q         16 values  relative error=4.77e-07  ok
+grad W_K         16 values  relative error=2.59e-07  ok
+grad W_V         16 values  relative error=1.39e-07  ok
+grad W_O         16 values  relative error=2.05e-07  ok
+grad W1          64 values  relative error=2.58e-07  ok
+grad W2          64 values  relative error=1.99e-07  ok
+grad B1          16 values  relative error=1.91e-07  ok
+grad B2           4 values  relative error=1.16e-07  ok
 
 [neon] seqLen 64, d_model 16, heads 2, dk 8
 loss          C=1.135626912  PyTorch=1.135626912  diff=1.17e-10  ok
@@ -29,9 +39,19 @@ W10           C=-0.019970486  PyTorch=-0.019970486  diff=5.94e-11  ok
 W20           C=0.159789145  PyTorch=0.159789145  diff=7.17e-12  ok
 B10           C=-0.079725556  PyTorch=-0.079725556  diff=7.56e-11  ok
 B20           C=0.178946167  PyTorch=0.178946182  diff=1.51e-08  ok
+grad classW      32 values  relative error=1.29e-07  ok
+grad classB       2 values  relative error=0.00e+00  ok
+grad W_Q        256 values  relative error=4.76e-07  ok
+grad W_K        256 values  relative error=5.26e-07  ok
+grad W_V        256 values  relative error=3.26e-07  ok
+grad W_O        256 values  relative error=2.81e-07  ok
+grad W1        1024 values  relative error=2.07e-07  ok
+grad W2        1024 values  relative error=1.27e-07  ok
+grad B1          64 values  relative error=1.70e-07  ok
+grad B2          16 values  relative error=1.56e-07  ok
 
 [odd] seqLen 33, d_model 24, heads 4, dk 6
-loss          C=1.212163806  PyTorch=1.212163925  diff=1.19e-07  ok (1 float step)
+loss          C=1.212163806  PyTorch=1.212164044  diff=2.38e-07  ok (2 float steps)
 classW0       C=0.198992759  PyTorch=0.198992774  diff=1.49e-08  ok
 classW3       C=-0.177748814  PyTorch=-0.177748829  diff=1.51e-08  ok
 classB0       C=0.132975534  PyTorch=0.132975534  diff=3.95e-10  ok
@@ -44,8 +64,20 @@ W10           C=-0.019920168  PyTorch=-0.019920168  diff=4.45e-10  ok
 W20           C=0.159833118  PyTorch=0.159833118  diff=3.20e-10  ok
 B10           C=-0.079995073  PyTorch=-0.079995073  diff=3.78e-10  ok
 B20           C=0.178789735  PyTorch=0.178789750  diff=1.47e-08  ok
+grad classW      48 values  relative error=3.14e-07  ok
+grad classB       2 values  relative error=6.00e-08  ok
+grad W_Q        576 values  relative error=2.61e-07  ok
+grad W_K        576 values  relative error=3.42e-07  ok
+grad W_V        576 values  relative error=5.14e-07  ok
+grad W_O        576 values  relative error=4.93e-07  ok
+grad W1        2304 values  relative error=2.21e-07  ok
+grad W2        2304 values  relative error=1.41e-07  ok
+grad B1          96 values  relative error=1.71e-07  ok
+grad B2          24 values  relative error=1.24e-07  ok
 
 tolerance: 2e-08 (loss: 2e-08 or 4 float steps)
 worst drift: classW0 (neon) at 1.54e-08
-worst loss drift: 1.19e-07
+worst loss drift: 2.38e-07
+gradient tolerance: 0.0001 (relative, whole tensor)
+worst gradient error: W_K (neon) at 5.26e-07
 result: pass

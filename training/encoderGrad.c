@@ -1,4 +1,3 @@
-#include <stdlib.h>
 #include "tensor.h"
 #include "tensorGrad.h"
 #include "attention.h"
@@ -46,17 +45,6 @@ Tensor *meanPoolBackward (Tensor *input, Tensor *dPooled) {
     for (int i = 0; i < input->rows; i++)
         for (int j = 0; j < input->cols; j++)
             dInput->data[i * input->cols + j] += dPooled->data[j] / (float)input->rows;
-
-    return dInput;
-}
-
-// low memory: compute this one layer's forward again, then go backward
-Tensor *encoderLayerBackward (Tensor *input, EncoderLayer *layer, Tensor *dOutput, ModelConfig *modelConfig) {
-    EncoderLayerCache cache;
-    tensorFree(encoderLayerForwardCache(input, layer, modelConfig, &cache));
-
-    Tensor *dInput = encoderLayerBackwardCache(input, layer, &cache, dOutput, modelConfig);
-    encoderLayerCacheFree(&cache, modelConfig);
 
     return dInput;
 }
@@ -144,18 +132,6 @@ Tensor *encoderLayerBackwardCache (Tensor *input, EncoderLayer *layer, EncoderLa
     tensorFree(dAttentionOut), tensorFree(dConcatenatedHeads), tensorFree(dQ), tensorFree(dK), tensorFree(dV);
 
     return dInput;
-}
-
-Tensor *encoderStackBackward (Tensor **layerInputs, Transformer *transformer, int numLayers, Tensor *dOutput, ModelConfig *modelConfig) {
-    Tensor *currentGrad = tensorCopyData(dOutput);
-
-    for (int i = numLayers - 1; i >= 0; i--) {
-        Tensor *nextGrad = encoderLayerBackward(layerInputs[i], &transformer->layers[i], currentGrad, modelConfig);
-        tensorFree(currentGrad);
-        currentGrad = nextGrad;
-    }
-
-    return currentGrad;
 }
 
 Tensor *encoderStackBackwardCache (Tensor **layerInputs, EncoderLayerCache *caches, Transformer *transformer, int numLayers, Tensor *dOutput, ModelConfig *modelConfig) {

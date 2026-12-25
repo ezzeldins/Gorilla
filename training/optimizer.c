@@ -1,5 +1,4 @@
 #include <math.h>
-#include <stdlib.h>
 #include "optimizer.h"
 #include "motherMatrix.h"
 

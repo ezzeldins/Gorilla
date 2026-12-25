@@ -1,51 +1,30 @@
 CC = gcc
-SRC_DIR = src
-TRAINING_DIR = training
-TEST_DIR = tests
+CFLAGS = $(shell cat .buildflags)
+TEST_FLAGS = -DMOTHER_MATRIX_FAULTS -Iinclude -Itraining -Itests
+SRCS = $(wildcard src/*.c training/*.c tests/*.c)
+HEADERS = $(wildcard include/*.h training/*.h tests/*.h)
+PYTHON = $(if $(wildcard .venv/bin/python3),.venv/bin/python3,python3)
 
-CFLAGS = $(shell cat .buildflags) -DMOTHER_MATRIX_FAULTS -Iinclude -I$(TRAINING_DIR) -I$(TEST_DIR)
-LIBS = -lm
+guerrilla: $(SRCS) $(HEADERS) .buildflags
+	$(CC) $(CFLAGS) $(TEST_FLAGS) $(SRCS) -o $@ -lm
 
-SRCS = $(wildcard $(SRC_DIR)/*.c) \
-       $(wildcard $(TRAINING_DIR)/*.c) \
-       $(wildcard $(TEST_DIR)/*.c)
-HEADERS = $(wildcard include/*.h) \
-	   $(wildcard $(TRAINING_DIR)/*.h) \
-	   $(wildcard $(TEST_DIR)/*.h)
+# the same tests with the address and undefined behavior sanitizers
+sanitize:
+	$(CC) -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -pthread \
+	    $(TEST_FLAGS) $(SRCS) -o guerrilla-sanitized -lm
+	./guerrilla-sanitized
 
-TARGET = guerrilla
-
-all: $(TARGET)
-
-$(TARGET): $(SRCS) $(HEADERS) .buildflags
-	$(CC) $(CFLAGS) $(SRCS) -o $(TARGET) $(LIBS)
-
+# these need PyTorch (requirements.txt), ARGS=--scalar turns NEON off
 validate:
-	@if [ -f .venv/bin/python3 ]; then .venv/bin/python3 scripts/validate_against_pytorch.py; elif command -v python >/dev/null 2>&1; then python scripts/validate_against_pytorch.py; else python3 scripts/validate_against_pytorch.py; fi
-
-validate-scalar:
-	@if [ -f .venv/bin/python3 ]; then .venv/bin/python3 scripts/validate_against_pytorch.py --scalar; elif command -v python >/dev/null 2>&1; then python scripts/validate_against_pytorch.py --scalar; else python3 scripts/validate_against_pytorch.py --scalar; fi
+	$(PYTHON) scripts/validate_against_pytorch.py $(ARGS)
 
 validate-drift:
-	@if [ -f .venv/bin/python3 ]; then .venv/bin/python3 scripts/validate_adam_drift.py; elif command -v python >/dev/null 2>&1; then python scripts/validate_adam_drift.py; else python3 scripts/validate_adam_drift.py; fi
-
-validate-drift-scalar:
-	@if [ -f .venv/bin/python3 ]; then .venv/bin/python3 scripts/validate_adam_drift.py --scalar; elif command -v python >/dev/null 2>&1; then python scripts/validate_adam_drift.py --scalar; else python3 scripts/validate_adam_drift.py --scalar; fi
-
-validate-text:
-	@if [ -f .venv/bin/python3 ]; then .venv/bin/python3 scripts/validate_text.py; elif command -v python >/dev/null 2>&1; then python scripts/validate_text.py; else python3 scripts/validate_text.py; fi
-
-validate-text-scalar:
-	@if [ -f .venv/bin/python3 ]; then .venv/bin/python3 scripts/validate_text.py --scalar; elif command -v python >/dev/null 2>&1; then python scripts/validate_text.py --scalar; else python3 scripts/validate_text.py --scalar; fi
+	$(PYTHON) scripts/validate_adam_drift.py $(ARGS)
 
 bench:
-	@if [ -f .venv/bin/python3 ]; then .venv/bin/python3 scripts/benchmark_vs_pytorch.py; elif command -v python >/dev/null 2>&1; then python scripts/benchmark_vs_pytorch.py; else python3 scripts/benchmark_vs_pytorch.py; fi
-
-bench-all:
-	@if [ -f .venv/bin/python3 ]; then .venv/bin/python3 scripts/benchmark_vs_pytorch.py --all; elif command -v python >/dev/null 2>&1; then python scripts/benchmark_vs_pytorch.py --all; else python3 scripts/benchmark_vs_pytorch.py --all; fi
+	$(PYTHON) scripts/benchmark_vs_pytorch.py $(ARGS)
 
 clean:
-	rm -f $(TARGET)
-	rm -rf *.dSYM *.o
+	rm -rf guerrilla guerrilla-sanitized *.dSYM scripts/__pycache__
 
-.PHONY: all validate validate-scalar validate-drift validate-drift-scalar validate-text validate-text-scalar bench bench-all clean
+.PHONY: sanitize validate validate-drift bench clean

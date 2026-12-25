@@ -1,24 +1,6 @@
-# macOS
 .DS_Store
-.AppleDouble
-.LSOverride
-
-# Python venv
 .venv/
 __pycache__/
-
-# C Build
-build/
-*.o
-*.out
-*.app
-*.a
-*.so
-*.dylib
-
-*.dSYM
 guerrilla
-kernel_bench
-
-data/*
-weights/*
+guerrilla-sanitized
+*.dSYM

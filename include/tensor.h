@@ -18,5 +18,4 @@ Tensor *scale (Tensor *matrix, float scale);
 Tensor *softmax (Tensor *matrix);
 Tensor *leakyRelu (Tensor *matrix, float alpha);
 Tensor *layerNormalization (Tensor *matrix);
-void tensorPrint (Tensor *matrix);
 void tensorRequiresGrad (Tensor *tensor);

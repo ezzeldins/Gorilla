@@ -5,6 +5,5 @@
 
 typedef void (*ThreadJob) (void *context, int start, int end);
 
-int threadPoolCreate (int workers);
 void threadPoolFree (void);
 void threadPoolRun (ThreadJob job, void *context, int total);

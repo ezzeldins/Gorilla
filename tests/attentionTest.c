@@ -3,8 +3,6 @@
 #include "motherMatrix.h"
 #include "tests.h"
 
-extern ModelConfig modelConfig;
-
 static float headError (Tensor *Q, Tensor *K, Tensor *V, int head, Tensor *output, Tensor *probabilities) {
     int T = Q->rows, dk = modelConfig.dk, column = head * dk;
     float worst = 0.0f;

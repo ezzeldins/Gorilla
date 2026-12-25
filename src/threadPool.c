@@ -64,9 +64,8 @@ static int defaultWorkers (void) {
     return 1;
 }
 
-int threadPoolCreate (int workers) {
-    if (ready) return 1;
-    if (workers <= 0) workers = defaultWorkers();
+static void start (void) {
+    int workers = defaultWorkers();
     if (workers > MAX_THREADS) workers = MAX_THREADS;
 
     count = 1;
@@ -77,7 +76,6 @@ int threadPoolCreate (int workers) {
         count++;
     }
     ready = 1;
-    return 1;
 }
 
 void threadPoolFree (void) {
@@ -93,7 +91,7 @@ void threadPoolFree (void) {
 }
 
 void threadPoolRun (ThreadJob job, void *context, int total) {
-    if (!ready) threadPoolCreate(0);
+    if (!ready) start();
     pthread_mutex_lock(&lock);
     int inside = busy; // a job inside a job: this thread does all of it
     if (!inside && count > 1 && total > 1) busy = 1;

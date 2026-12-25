@@ -15,7 +15,7 @@ typedef struct {
 
 typedef struct {
     EncoderLayer *layers;
-    int classes; // 2 - normal / anomalous
+    int classes; // always 2
     Tensor *classW;
     Tensor *classB;
 } Transformer;
@@ -36,7 +36,6 @@ typedef struct {
 Transformer *transformerCreate(ModelConfig *modelConfig);
 void transformerFree(Transformer *transformer, ModelConfig *modelConfig);
 
-Tensor *feedForward(Tensor *x, Tensor *W1, Tensor *B1, Tensor *W2, Tensor *B2);
 Tensor *encoderLayerForward(Tensor *input, EncoderLayer *layer, ModelConfig *modelConfig);
 Tensor *encoderLayerForwardCache(Tensor *input, EncoderLayer *layer, ModelConfig *modelConfig, EncoderLayerCache *cache);
 void encoderLayerCacheFree(EncoderLayerCache *cache, ModelConfig *modelConfig);
