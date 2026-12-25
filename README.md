@@ -44,7 +44,8 @@ Guerrilla/
 ├── scripts/
 │   ├── benchmark_vs_pytorch.py
 │   ├── validate_adam_drift.py
-│   └── validate_against_pytorch.py
+│   ├── validate_against_pytorch.py
+│   └── validate_text.py
 ├── docs/
 │   ├── benchmarks.md
 │   ├── contributing.md
@@ -161,7 +162,7 @@ At 4 threads Guerrilla is within 1.33x of PyTorch CPU on the same training step.
 - **Out of memory never crashes**: an op returns NULL and the ops after it pass the NULL on. A training step that lost a borrow returns `NAN` and leaves the weights and the optimizer as they were.
 - **Gate A** (`make validate`): one SGD step on three shapes (tiny, NEON-aligned, odd sizes) against PyTorch on identical weights. Tolerance 2e-8; worst parameter drift 1.54e-8.
 - **Gate B** (`make validate-drift`): 200 Adam steps at full scale. Tolerance 1e-4; worst loss drift 2.27e-5.
-- **CI** (GitHub Actions): Ubuntu x86 (scalar path) and macOS Apple Silicon (NEON path), both with `GORILLA_THREADS=4`, running the C tests, both gates, and an ASan + UBSan build.
+- **CI** (GitHub Actions): Ubuntu x86 (scalar path) runs the C tests and Gate A. Linux ARM (NEON path) runs the C tests and both gates. Both use `GORILLA_THREADS=4` and also run an ASan + UBSan build.
 
 ## Build & Run
 
@@ -217,22 +218,36 @@ Welcome. If you want to learn and build a transformer in pure C, this is the rig
 - [x] Single-allocation memory arena (motherMatrix)
 - [x] Cache forward activations for the backward pass
 - [x] Persistent thread pool (matmul, softmax, attention heads)
-- [x] CI on x86 (scalar) and Apple Silicon (NEON) with sanitizers
+- [x] CI on x86 (scalar) and Linux ARM (NEON) with sanitizers
 
 ## Experimental
 
 **Note:** This section is under active development and may change or be removed without notice.
 
-**Data pipeline:**
-- [ ] Syscall collection via dtrace on macOS
-- [ ] Tokenizer = map syscall names to integer IDs
-- [ ] Sequence dataset builder in C
+The goal is a tiny GPT that learns from a plain text file, then writes its own text. Every byte is a token, so it needs no tokenizer and no labels.
 
-**Live inference:**
-- [ ] Load trained weights from binary file
-- [ ] Hook into live syscall stream
-- [ ] Score each process in real time
-- [ ] Flag anomalies above threshold
+**Model setup:**
+- [ ] Seeded random weights
+- [ ] `classes` in `ModelConfig`, and bad configs return NULL
+
+**Letters in:**
+- [ ] Embedding table = 256 rows, one per byte
+- [ ] Fixed sine/cosine positions
+- [ ] Embedding backward
+
+**Predict the next letter:**
+- [ ] Causal mask = a letter never sees the letters after it
+- [ ] Cross-entropy with one target per row
+
+**Train on a text file:**
+- [ ] Training program = random 128-letter windows, last 10% of the file kept for testing
+
+**Save, load, write:**
+- [ ] Weights file
+- [ ] Write text from a prompt
+
+**Validation:**
+- [ ] Text gates against PyTorch (`make validate-text`, needs `apps/textGate.c`)
 
 ---
 

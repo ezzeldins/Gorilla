@@ -32,6 +32,12 @@ validate-drift:
 validate-drift-scalar:
 	@if [ -f .venv/bin/python3 ]; then .venv/bin/python3 scripts/validate_adam_drift.py --scalar; elif command -v python >/dev/null 2>&1; then python scripts/validate_adam_drift.py --scalar; else python3 scripts/validate_adam_drift.py --scalar; fi
 
+validate-text:
+	@if [ -f .venv/bin/python3 ]; then .venv/bin/python3 scripts/validate_text.py; elif command -v python >/dev/null 2>&1; then python scripts/validate_text.py; else python3 scripts/validate_text.py; fi
+
+validate-text-scalar:
+	@if [ -f .venv/bin/python3 ]; then .venv/bin/python3 scripts/validate_text.py --scalar; elif command -v python >/dev/null 2>&1; then python scripts/validate_text.py --scalar; else python3 scripts/validate_text.py --scalar; fi
+
 bench:
 	@if [ -f .venv/bin/python3 ]; then .venv/bin/python3 scripts/benchmark_vs_pytorch.py; elif command -v python >/dev/null 2>&1; then python scripts/benchmark_vs_pytorch.py; else python3 scripts/benchmark_vs_pytorch.py; fi
 
@@ -42,4 +48,4 @@ clean:
 	rm -f $(TARGET)
 	rm -rf *.dSYM *.o
 
-.PHONY: all validate validate-scalar validate-drift validate-drift-scalar bench bench-all clean
+.PHONY: all validate validate-scalar validate-drift validate-drift-scalar validate-text validate-text-scalar bench bench-all clean

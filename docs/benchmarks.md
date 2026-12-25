@@ -33,14 +33,19 @@ make validate              # Gate A: one SGD step, tolerance 2e-8
 make validate-scalar       # Gate A with scalar kernels
 make validate-drift        # Gate B: 200 Adam steps, tolerance 1e-4
 make validate-drift-scalar # Gate B with scalar kernels
+make validate-text         # Text gates, needs apps/textGate.c
+make validate-text-scalar  # Text gates with scalar kernels
 make bench                 # Native benchmark
 make bench-all             # Native and scalar benchmark comparison
 ```
 
 Gate A compares selected C and PyTorch parameter results after one SGD step. Gate B compares the 200-step Adam loss trajectory at real scale. Both gates must report `result: pass`; the scalar variants exercise the non-NEON fallback path.
 
+The text gates do the same for the text model on the README roadmap: Gate A compares every gradient after one Adam step, Gate B compares how far every weight moved after five. They run `apps/textGate.c`, which is not written yet. The top of `scripts/validate_text.py` says what that program must do. If the loss is wrong, fix the forward pass first, because the gradients can't match without it.
+
 ## Outputs
 
 - `benchmarks/speedReport.txt` stores the latest speed comparison.
 - `benchmarks/validationReport.txt` stores the latest validation output.
 - `benchmarks/adam_drift_report.txt` stores the latest Adam drift validation output.
+- `benchmarks/textReport.txt` stores the latest text gate output.

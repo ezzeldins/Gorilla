@@ -10,10 +10,10 @@ jobs:
     env:
       GORILLA_THREADS: 4 # test the threads too
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.10'
           cache: 'pip'
@@ -41,16 +41,18 @@ jobs:
               -Iinclude -Itraining -Itests src/*.c training/*.c tests/*.c -o guerrilla-sanitized -lm
           ./guerrilla-sanitized > /dev/null
 
-  # Apple Silicon: the NEON code runs here
+  # ARM: the NEON code runs here
+  # Linux and not a Mac: GitHub is short of Macs and cancels those jobs, which fails the whole run
   neon:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04-arm
     env:
       GORILLA_THREADS: 4 # test the threads too
+      PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu # PyTorch without the NVIDIA packages
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.10'
           cache: 'pip'
