@@ -58,18 +58,16 @@ The shortest complete example is `trainingLearns` in [tests/backwardTest.c](test
 
 ### Inside one encoder layer
 
-Forward goes from step 1 to 6, backward from 6 to 1.
+| Forward | Backward |
+|---|---|
+| `Q, K, V = input x W_Q, W_K, W_V` | gradients of `W_Q`, `W_K`, `W_V`, then on to the layer before |
+| each head: `softmax(Q x Kᵀ / √dk) x V` | back through each head to its `Q`, `K`, `V` |
+| join the heads, `x W_O` | gradient of `W_O` |
+| add the input, layer norm | back through the layer norm, then to the input and to attention |
+| feed-forward: `x W1 + B1`, leaky ReLU, `x W2 + B2` | gradients of `B2`, `W2`, `B1`, `W1` |
+| add the result of step 4, layer norm | back through the layer norm, then to step 4 and to the feed-forward |
 
-| | Forward | Backward |
-|---|---|---|
-| 1 | `Q, K, V = input x W_Q, W_K, W_V` | gradients of `W_Q`, `W_K`, `W_V`, then on to the layer before |
-| 2 | each head: `softmax(Q x Kᵀ / √dk) x V` | back through each head to its `Q`, `K`, `V` |
-| 3 | join the heads, `x W_O` | gradient of `W_O` |
-| 4 | add the input, layer norm | back through the layer norm, then to the input and to attention |
-| 5 | feed-forward: `x W1 + B1`, leaky ReLU, `x W2 + B2` | gradients of `B2`, `W2`, `B1`, `W1` |
-| 6 | add the result of step 4, layer norm | back through the layer norm, then to step 4 and to the feed-forward |
-
-The formulas are in [docs/math.md](docs/math.md).
+Check [docs/math.md](docs/math.md).
 
 ### Optimizers
 
