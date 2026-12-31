@@ -18,6 +18,7 @@ void encoderTest (void) {
         for (int j = 0; j < output->cols; j++) variance += pow(output->data[i * output->cols + j] - mean, 2) / output->cols;
         worstMean = worse(worstMean, fabs(mean)), worstVariance = worse(worstVariance, fabs(variance - 1.0));
     }
+    
     CHECK(worstMean < 1e-5f && worstVariance < 1e-3f);
 
     Tensor *again = encoderStack(input, transformer, modelConfig.layers, &modelConfig);

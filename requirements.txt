@@ -1,2 +1,2 @@
 torch
-numpy # not used here, but PyTorch prints a warning without it 🥀
+numpy # not used, but PyTorch prints a warning without it 🥀
